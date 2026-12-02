@@ -867,7 +867,14 @@
    "Market Price": "82.10",
    "Premium/Discount": "0.0279%",
    "Adj Close": "82.10"
+  },
+  {
+   "Date": "2026-12-02",
+   "NAV": "",
+   "Market Price": "82.60",
+   "Premium/Discount": "",
+   "Adj Close": "82.60"
   }
  ],
- "asOfDate": "2026-12-01"
+ "asOfDate": "2026-12-02"
 }
