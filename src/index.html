@@ -86,6 +86,7 @@
             <button id="rank-btn" type="button" aria-pressed="false" class="dd-trigger ui-narrow" title="Sticky #: number the rows by their rank in the sorted table before the column filters, so filtered rows keep their rank (1, 4, 7...). Off: 1..N of the shown rows"><span class="dd-label">Sticky #:</span><span class="dd-value" id="rank-summary">off</span></button>
           <!-- Actions menu (☰ at the right end of the toolbar, owner 2026-11-15): the action buttons keep their ids and handlers, setupActionsMenu() in main.tsx opens and closes it -->
           <div class="am-root">
+            <button type="button" id="guide-btn" class="ui-btn ui-icon" aria-haspopup="dialog" aria-expanded="false" aria-controls="guide-panel" aria-label="Guide and column reference" title="Guide and column reference">📖</button>
             <button type="button" id="actions-btn" class="ui-btn ui-icon am-trigger" aria-haspopup="menu" aria-expanded="false" aria-controls="actions-panel" aria-label="Actions" title="Actions: copy tickers, export, clear, blacklist">☰</button>
             <div id="actions-panel" class="am-panel ui-pop" role="menu" aria-label="Actions" hidden>
               <button id="copy-btn" disabled class="am-item dd-opt am-copy" role="menuitem" data-am-keep>Copy Tickers</button>
@@ -150,6 +151,20 @@
     </footer>
     <script>document.getElementById('footer-year').textContent = String(new Date().getFullYear());</script>
   </div>
+
+  <!-- ui-std guide: start -->
+  <!-- the 📖 Guide (pattern in-app-guide): how it works and the column reference, one search; the guide block of main.tsx fills the body -->
+  <div id="guide-panel" class="ui-modal-backdrop" hidden>
+    <div class="ui-modal" role="dialog" aria-modal="true" aria-labelledby="guide-title" data-guide>
+      <div class="ui-modal-head">
+        <h2 id="guide-title" class="ui-modal-title">Guide</h2>
+        <input type="search" id="guide-search" class="ui-input guide-search" placeholder="Search topics and columns…" aria-label="Search the Guide" autocomplete="off" spellcheck="false" />
+        <button type="button" id="guide-close" class="ui-btn ui-sm ui-icon is-ghost" title="Close" aria-label="Close">✕</button>
+      </div>
+      <div id="guide-body" class="ui-modal-body guide-body themed-scroll"></div>
+    </div>
+  </div>
+  <!-- ui-std guide: end -->
 
   <script src="./main.tsx" type="module"></script>
 </body>
