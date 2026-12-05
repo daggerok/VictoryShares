@@ -35,7 +35,7 @@
   "dependencies": {},
   "devDependencies": {
     "@parcel/transformer-sass": "2.16.4",
-    "@tailwindcss/postcss": "4.3.3",
+    "@tailwindcss/postcss": "4.3.5",
     "@types/bun": "1.4.4",
     "@types/node": "26.6.11",
     "ncp": "2.0.0",
