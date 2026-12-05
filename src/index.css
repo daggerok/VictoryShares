@@ -499,3 +499,23 @@ textarea.ui-input{height:auto;padding:.5rem .75rem;line-height:1.4}
 .am-sep{height:1px;margin:.25rem .125rem;background:var(--ui-line-soft);flex:none}
 @media (prefers-reduced-motion:reduce){.am-panel{transition:none}}
 .am-upload.dz-active{background:var(--ui-accent-soft);box-shadow:none;outline:1px dashed var(--ui-accent-ring);outline-offset:-1px}
+
+/* ui-std guide: start (guide.css, owner 2026-12-04, pattern in-app-guide): the 📖 Guide is a .ui-modal of the spec (page gutters, fixed head with
+   the title, the search and ✕, the body scrolls); 📖 sits in .am-root right before ☰, so .am-root lines its buttons up like the hub's 🔍 and ☰ */
+.am-bar > .am-root{display:inline-flex;align-items:center;gap:var(--ui-gap)}
+/* below lg the search leaves room for the three squares of the hub (🔍 📖 ☰, 134px plus the gap) on its line */
+@media (max-width:63.999rem){.am-bar:not(.flex-col):has(> .am-root > #guide-btn) > .am-row{flex-basis:calc(100% - 9.5rem)}}
+.guide-search{flex:1 1 auto;min-width:0}
+/* the head keeps the 60px of the first panel with the 38px search in it (spec: head 60px, 12px 16px for 30px controls) */
+#guide-panel .ui-modal-head{padding-top:calc((var(--ui-head-h) - var(--ui-h-md) - 1px) / 2);padding-bottom:calc((var(--ui-head-h) - var(--ui-h-md) - 1px) / 2)}
+.guide-body > *{max-width:80rem}
+.guide-h2{margin:1.25rem 0 .5rem}
+.guide-h2:first-child{margin-top:0}
+.guide-topic,.guide-group{margin-bottom:1rem}
+.guide-h3{display:flex;align-items:center;gap:.5rem;margin:.75rem 0 .35rem;font-size:var(--ui-fs-md);line-height:1.25rem;font-weight:700;color:var(--ui-text)}
+.guide-topic p{margin:.3rem 0;color:var(--ui-text-2)}
+.guide-item{padding:.5rem 0;border-top:1px solid var(--ui-line-soft)}
+.guide-name{display:flex;align-items:center;gap:.5rem;font-weight:600;color:var(--ui-text)}
+.guide-item p{margin:.2rem 0 0;color:var(--ui-muted)}
+.guide-badge{cursor:default;opacity:1}
+/* ui-std guide: end */
