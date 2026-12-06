@@ -1,0 +1,354 @@
+#!/usr/bin/env bun
+/// <reference types="bun" />
+/// <reference types="node" />
+/**
+ * =============================================================================
+ * data-commit - the one way a data run commits (shared etf-std block, installed as scripts/data-commit.ts)
+ * =============================================================================
+ *
+ * Byte-identical in every repo that commits data (ETF brands, gex, fundamentals): installed by
+ * `.claude/tools/etfs/etf-std/apply-data-commit.ts`, checked by `check-scripts.ts`, never edited in one repo.
+ * Plan: `.claude/docs/plans/data-update-schedule.md` sections 6 and 7. Grown from gex `scripts/data-squash.ts`.
+ *
+ * ONE CALL DOES, IN THIS ORDER
+ *   1. no-op check: every changed JSON file under the given paths is compared with HEAD in canonical form (parsed, our
+ *      clock fields removed at any depth, object keys sorted). A file that differs only in our clock is put back
+ *      (`git checkout HEAD -- <file>`), so its old stamp stays. Other files (csv, zip, txt) compare by bytes.
+ *      Nothing left -> prints `no data change`, exits 0, commits nothing
+ *   2. commit: `chore(data): update data` (the same subject in every repo; `--skip-ci` puts `[skip ci]` in the body)
+ *   3. squash: when SQUASH_AFTER (default 10) or more `chore(data):` commits sit one after another at the tip of the
+ *      remote branch, they become ONE commit `chore(data): update data (squash of N)` with the same tree and the new
+ *      commit goes on top. Only when the local HEAD was the remote tip; pushed with --force-with-lease on the tip seen.
+ *      A commit that is not a data commit ends the row and is never rewritten
+ *   4. push; a refused push (main moved) drops the squash (nothing is rewritten), rebases the data commit onto the new
+ *      tip (fresh data wins a conflict) and retries, 4 attempts in all
+ *
+ * Our clock fields (not data): generatedAt, catalogReadAt, savedAt, any key matching
+ * ^(generated|fetched|saved|checked|read|built)At$ or ending in ReadAt, plus `--volatile a,b`. Issuer and market dates
+ * (asOf, asOfDate, performanceAsOf, Date, exDate, ...) ARE data: a new asOf with the same numbers is committed.
+ *
+ * USAGE (works from any folder: the repo is the one this script lives in; paths are relative to its root)
+ *   bun ./scripts/data-commit.ts api/<slug> [more paths]
+ *   DRY_RUN=1 bun ./scripts/data-commit.ts api/<slug>      # prints the decisions, changes and pushes nothing
+ *   options: --skip-ci  (body [skip ci])  --no-push  (commit only, never squash)  --volatile a,b  --final
+ *
+ * TUNABLES (env; in CI from the repository variables of the same names)
+ *   SQUASH_AFTER   default 10   data commits at the tip that start a squash; 0 = never squash
+ *   FINAL          default off  true = squash a row of 2 or more (gex after the market close); same as --final
+ *   SQUASH_BRANCH  default GITHUB_REF_NAME, else main; the checked-out branch must be this one
+ *   SQUASH_REMOTE  default origin
+ *   DRY_RUN        default 0
+ * In GitHub Actions with GITHUB_TOKEN set, the token is handed to git only for the remote calls (never stored).
+ * =============================================================================
+ */
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { isAbsolute, join, relative } from 'node:path';
+
+/** Subjects of the data commits (the data workflows and the local runner write only these). */
+export const DATA_SUBJECT_PREFIX = 'chore(data):';
+export const DATA_MESSAGE = 'chore(data): update data';
+export const SKIP_CI = '[skip ci]';
+/** Our own clock, named; the pattern below catches the rest. */
+export const VOLATILE_KEYS: readonly string[] = ['generatedAt', 'catalogReadAt', 'savedAt'];
+const VOLATILE_PATTERN = /^(generated|fetched|saved|checked|read|built)At$|ReadAt$/;
+
+export function isVolatileKey(key: string, extra: readonly string[] = []): boolean {
+  return VOLATILE_KEYS.includes(key) || extra.includes(key) || VOLATILE_PATTERN.test(key);
+}
+
+/** Parsed JSON without our clock fields (any depth) and with sorted object keys, serialized. */
+export function canonicalJson(value: unknown, extra: readonly string[] = []): string {
+  const strip = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(strip);
+    if (v === null || typeof v !== 'object') return v;
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(v as Record<string, unknown>).sort()) if (!isVolatileKey(key, extra)) out[key] = strip((v as Record<string, unknown>)[key]);
+    return out;
+  };
+  return JSON.stringify(strip(value));
+}
+
+/** True when the two versions of a file carry the same data: canonical JSON for *.json that parses, else the bytes. */
+export function sameData(path: string, before: Uint8Array, after: Uint8Array, extra: readonly string[] = []): boolean {
+  if (Buffer.compare(Buffer.from(before), Buffer.from(after)) === 0) return true;
+  if (!path.toLowerCase().endsWith('.json')) return false;
+  try {
+    const text = (b: Uint8Array) => Buffer.from(b).toString('utf8');
+    return canonicalJson(JSON.parse(text(before)), extra) === canonicalJson(JSON.parse(text(after)), extra);
+  } catch {
+    return false;
+  }
+}
+
+export function isDataSubject(subject: string): boolean {
+  return subject.trimStart().startsWith(DATA_SUBJECT_PREFIX);
+}
+
+/** How many data commits sit one after another at the tip (`subjects` newest first). */
+export function tipRun(subjects: readonly string[]): number {
+  let n = 0;
+  while (n < subjects.length && isDataSubject(subjects[n])) n++;
+  return n;
+}
+
+export interface SquashRule {
+  /** data commits at the tip */
+  run: number;
+  /** SQUASH_AFTER, 0 = off */
+  after: number;
+  /** gex: a run after the market close squashes a row of 2 or more */
+  final: boolean;
+}
+
+export function squashDecision(r: SquashRule): { squash: boolean; why: string } {
+  if (r.after <= 0) return { squash: false, why: 'SQUASH_AFTER=0, squashing is off' };
+  if (r.run < 2) return { squash: false, why: `${r.run} data commit(s) at the tip, nothing to squash` };
+  if (r.run >= r.after) return { squash: true, why: `${r.run} data commits at the tip, the limit is ${r.after}` };
+  if (r.final) return { squash: true, why: `final run of the day, ${r.run} data commits at the tip` };
+  return { squash: false, why: `${r.run} data commits at the tip, below the limit of ${r.after}` };
+}
+
+/** SQUASH_AFTER: a whole number >= 0; blank = 10. Anything else is an error, never a silent default. */
+export function parseSquashAfter(raw: string | undefined): number {
+  const text = (raw ?? '').trim();
+  if (text === '') return 10;
+  if (!/^\d+$/.test(text)) throw new Error(`SQUASH_AFTER must be a whole number >= 0 (0 = off), got '${raw}'`);
+  return Number(text);
+}
+
+export function isOn(raw: string | undefined): boolean {
+  return ['1', 'true', 'yes', 'on'].includes((raw ?? '').trim().toLowerCase());
+}
+
+/** git commit arguments of the message: the subject, then `[skip ci]` as the body when asked. */
+export function messageArgs(subject: string, skipCi: boolean): string[] {
+  return skipCi ? ['-m', subject, '-m', SKIP_CI] : ['-m', subject];
+}
+
+export function squashSubject(count: number): string {
+  return `${DATA_MESSAGE} (squash of ${count})`;
+}
+
+/** Commits fetched to look for the row: enough for the limit and for a row that grew past it while squashes failed. */
+export function scanDepth(after: number): number {
+  return Math.max(after * 3, 200);
+}
+
+export interface DataCommitOptions {
+  /** repo root */
+  cwd: string;
+  /** pathspecs relative to the repo root */
+  paths: string[];
+  volatile: string[];
+  after: number;
+  final: boolean;
+  branch: string;
+  remote: string;
+  dryRun: boolean;
+  push: boolean;
+  skipCi: boolean;
+  log: (line: string) => void;
+  /** tests only: runs right before the first push (lets a test move the remote between the look and the push) */
+  beforePush?: () => void;
+}
+
+export interface DataCommitResult {
+  /** no-change: nothing committed; dry-run: decisions printed only; committed: local only (--no-push); pushed */
+  state: 'no-change' | 'dry-run' | 'committed' | 'pushed';
+  /** files that differed only in our clock and were put back */
+  putBack: string[];
+  /** files committed (or that would be, in a dry run) */
+  changed: string[];
+  squashed: boolean;
+  squashCount: number;
+  squashWhy: string;
+  commit?: string;
+}
+
+type Run = { ok: boolean; out: string; err: string; bytes: Buffer };
+
+function git(cwd: string, args: string[], remote = false): Run {
+  const r = spawnSync('git', [...(remote ? authArgs() : []), ...args], { cwd, maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'pipe'] });
+  const bytes = r.stdout ?? Buffer.alloc(0);
+  return { ok: r.status === 0, out: bytes.toString('utf8').trim(), err: (r.stderr ?? Buffer.alloc(0)).toString('utf8').trim(), bytes };
+}
+
+function must(cwd: string, args: string[], remote = false): string {
+  const r = git(cwd, args, remote);
+  if (!r.ok) throw new Error(`git ${args.join(' ')} failed: ${r.err || r.out}`);
+  return r.out;
+}
+
+/** GitHub Actions: the token goes to git through a one-call credential helper, never into a URL, file or config. */
+function authArgs(): string[] {
+  if (process.env.GITHUB_ACTIONS !== 'true' || !(process.env.GITHUB_TOKEN ?? '').trim()) return [];
+  return ['-c', 'credential.helper=', '-c', 'credential.helper=!f() { if test "$1" = get; then printf "username=x-access-token\\npassword=%s\\n" "$GITHUB_TOKEN"; fi; }; f'];
+}
+
+const nulList = (text: string): string[] => text.split('\0').filter(Boolean);
+const short = (sha: string) => sha.slice(0, 8);
+
+/** Look at the row of data commits at the remote tip: squash or not, and on which base. */
+function lookAtTip(o: DataCommitOptions, head: string): { squash: boolean; why: string; run: number; tip?: string; base?: string } {
+  const decisionOff = squashDecision({ run: 0, after: o.after, final: o.final });
+  if (o.after <= 0) return { squash: false, why: decisionOff.why, run: 0 };
+  if (!o.push) return { squash: false, why: '--no-push, squashing needs a push', run: 0 };
+  const listed = git(o.cwd, ['ls-remote', o.remote, `refs/heads/${o.branch}`], true);
+  if (!listed.ok) return { squash: false, why: `could not read ${o.remote}/${o.branch} (${listed.err.split('\n')[0]}), the next run squashes`, run: 0 };
+  const remoteTip = listed.out.split(/\s+/)[0] ?? '';
+  if (remoteTip !== head) return { squash: false, why: `${o.remote}/${o.branch} is at ${short(remoteTip)}, local HEAD ${short(head)}: no squash in this run`, run: 0 };
+  // HEAD is the remote tip, so its history is local: a full clone (the owner's) needs no fetch. A CI clone is shallow:
+  // deepen it just enough to see the row and the commit below it. Never --filter: a partial clone breaks the next fetch
+  // (git 2.56 pack-objects BUG), and that fetch is needed when the push is refused
+  const tip = head;
+  let depth = scanDepth(o.after);
+  if (must(o.cwd, ['rev-parse', '--is-shallow-repository']) === 'true') {
+    const want = o.after + 2;
+    const have = Number(must(o.cwd, ['rev-list', '--first-parent', '--count', 'HEAD']));
+    if (have < want) {
+      const deepened = git(o.cwd, ['fetch', '-q', `--deepen=${want - have}`, o.remote, `+refs/heads/${o.branch}:refs/remotes/${o.remote}/${o.branch}`], true);
+      if (!deepened.ok) return { squash: false, why: `could not fetch the last ${want} commits (${deepened.err.split('\n')[0]}), the next run squashes`, run: 0 };
+    }
+    depth = want;
+  }
+  // "<hash> <subject>" lines, newest first, first parent only (main has no merge commits)
+  const lines = must(o.cwd, ['log', '--first-parent', `-n${depth}`, '--format=%H %s', tip]).split('\n').filter(Boolean);
+  const hashes = lines.map((l) => l.slice(0, l.indexOf(' ')));
+  let run = tipRun(lines.map((l) => l.slice(l.indexOf(' ') + 1)));
+  // the commit below the row must be known: a row that reaches the end of what was fetched keeps its oldest commit
+  if (run >= lines.length) run = lines.length - 1;
+  const d = squashDecision({ run, after: o.after, final: o.final });
+  return d.squash ? { squash: true, why: d.why, run, tip, base: hashes[run] } : { squash: false, why: d.why, run };
+}
+
+export function dataCommit(o: DataCommitOptions): DataCommitResult {
+  if (!o.paths.length) throw new Error('name the data paths to commit, e.g. api/<slug>');
+  const named = o.paths.map((p) => {
+    const rel = isAbsolute(p) ? relative(o.cwd, p) : p;
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) throw new Error(`${p} is outside the repo ${o.cwd}`);
+    return rel;
+  });
+  // each path once; a path that neither exists nor is tracked is left out (git add and commit fail on a pathspec that matches nothing)
+  const paths = named.filter((p, i) => named.indexOf(p) === i && (existsSync(join(o.cwd, p)) || git(o.cwd, ['ls-files', '--', p]).out !== ''));
+  if (!paths.length) {
+    o.log(`no data change (none of ${named.join(' ')} exists)`);
+    return { state: 'no-change', putBack: [], changed: [], squashed: false, squashCount: 0, squashWhy: 'no commit, no squash' };
+  }
+  const current = must(o.cwd, ['branch', '--show-current']);
+  if (current !== o.branch) throw new Error(`the checkout is on '${current || 'detached HEAD'}', not ${o.branch}: refusing to commit data there`);
+  const head = must(o.cwd, ['rev-parse', 'HEAD']);
+
+  // 1. no-op check: tracked files that differ from HEAD only in our clock go back to HEAD
+  const modified = nulList(git(o.cwd, ['diff', '--name-only', '-z', '--no-renames', '--diff-filter=M', 'HEAD', '--', ...paths]).bytes.toString('utf8'));
+  const others = nulList(git(o.cwd, ['diff', '--name-only', '-z', '--no-renames', '--diff-filter=ADT', 'HEAD', '--', ...paths]).bytes.toString('utf8'));
+  const untracked = nulList(git(o.cwd, ['ls-files', '-z', '--others', '--exclude-standard', '--', ...paths]).bytes.toString('utf8'));
+  const putBack: string[] = [];
+  const changed: string[] = [...others, ...untracked];
+  for (const file of modified) {
+    const before = git(o.cwd, ['cat-file', 'blob', `HEAD:${file}`]);
+    const full = join(o.cwd, file);
+    if (before.ok && existsSync(full) && sameData(file, before.bytes, readFileSync(full), o.volatile)) putBack.push(file);
+    else changed.push(file);
+  }
+  changed.sort();
+  if (putBack.length) {
+    const sample = putBack.slice(0, 5).join(', ') + (putBack.length > 5 ? `, ... ${putBack.length - 5} more` : '');
+    o.log(`no-op: ${putBack.length} file(s) differ only in our clock fields${o.dryRun ? ', would be put back' : ', put back'}: ${sample}`);
+    if (!o.dryRun) for (let i = 0; i < putBack.length; i += 200) must(o.cwd, ['checkout', '-q', 'HEAD', '--', ...putBack.slice(i, i + 200)]);
+  }
+  const nothing: DataCommitResult = { state: 'no-change', putBack, changed, squashed: false, squashCount: 0, squashWhy: 'no commit, no squash' };
+  if (!changed.length) {
+    o.log('no data change');
+    return nothing;
+  }
+  o.log(`data change: ${changed.length} file(s) in ${paths.join(' ')}`);
+
+  // 2 and 3: the squash decision is taken on the remote tip as it was BEFORE our commit
+  const look = lookAtTip(o, head);
+  o.log(`squash: ${look.squash ? `yes, ${look.why}` : `no, ${look.why}`}`);
+  if (o.dryRun) {
+    o.log('dry run: nothing written, committed or pushed');
+    return { ...nothing, state: 'dry-run', squashCount: look.run, squashWhy: look.why };
+  }
+  must(o.cwd, ['add', '-A', '--', ...paths]);
+  const commitRun = git(o.cwd, ['commit', '-q', ...messageArgs(DATA_MESSAGE, o.skipCi), '--', ...paths]);
+  if (!commitRun.ok) throw new Error(`git commit failed: ${commitRun.err || commitRun.out}`);
+  const own = must(o.cwd, ['rev-parse', 'HEAD']);
+  o.log(`committed ${short(own)} ${DATA_MESSAGE}`);
+  if (!o.push) return { state: 'committed', putBack, changed, squashed: false, squashCount: 0, squashWhy: look.why, commit: own };
+
+  let squashed = false;
+  if (look.squash && look.tip && look.base) {
+    // the row becomes one commit with the tip's tree on the commit below the row, our commit goes on top with its own tree
+    const squash = must(o.cwd, ['commit-tree', `${look.tip}^{tree}`, '-p', look.base, ...messageArgs(squashSubject(look.run), o.skipCi)]);
+    const top = must(o.cwd, ['commit-tree', `${own}^{tree}`, '-p', squash, ...messageArgs(DATA_MESSAGE, o.skipCi)]);
+    must(o.cwd, ['reset', '-q', '--soft', top]);
+    squashed = true;
+    o.log(`squash: ${look.run} data commits ${short(look.tip)}..${short(look.base)} are now ${short(squash)} ${squashSubject(look.run)}`);
+  }
+  o.beforePush?.();
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    const args = squashed
+      ? ['push', '-q', `--force-with-lease=refs/heads/${o.branch}:${look.tip}`, o.remote, `HEAD:refs/heads/${o.branch}`]
+      : ['push', '-q', o.remote, `HEAD:refs/heads/${o.branch}`];
+    const pushed = git(o.cwd, args, true);
+    if (pushed.ok) {
+      const commit = must(o.cwd, ['rev-parse', 'HEAD']);
+      must(o.cwd, ['update-ref', `refs/remotes/${o.remote}/${o.branch}`, commit]);
+      o.log(`pushed ${short(commit)} to ${o.remote}/${o.branch}${squashed ? ' (with the squash, --force-with-lease)' : ''}`);
+      return { state: 'pushed', putBack, changed, squashed, squashCount: squashed ? look.run : 0, squashWhy: look.why, commit };
+    }
+    if (squashed) {
+      // the branch moved after the look: nothing is rewritten, the plain data commit goes on top of the new tip
+      must(o.cwd, ['reset', '-q', '--soft', own]);
+      squashed = false;
+      o.log(`squash: push refused (${pushed.err.split('\n')[0]}), ${o.remote}/${o.branch} moved: nothing rewritten, the next run squashes`);
+    } else {
+      o.log(`push rejected: rebasing onto ${o.remote}/${o.branch} (attempt ${attempt})`);
+    }
+    const fetched = git(o.cwd, ['fetch', '-q', o.remote, `+refs/heads/${o.branch}:refs/remotes/${o.remote}/${o.branch}`], true);
+    if (!fetched.ok) throw new Error(`git fetch failed: ${fetched.err}`);
+    // fresh data wins a conflict (-X theirs = the commit being replayed); other dirty files are stashed around the rebase
+    const rebased = git(o.cwd, ['rebase', '-q', '--autostash', '-X', 'theirs', `refs/remotes/${o.remote}/${o.branch}`]);
+    if (!rebased.ok) {
+      git(o.cwd, ['rebase', '--abort']);
+      throw new Error(`rebase onto ${o.remote}/${o.branch} failed, the data commit stays local: ${rebased.err.split('\n')[0]}`);
+    }
+  }
+  throw new Error('push failed 4 times, the data commit stays local');
+}
+
+/** argv after the script: paths and options. */
+export function parseArgs(argv: readonly string[], env: Record<string, string | undefined>): Omit<DataCommitOptions, 'cwd' | 'log'> {
+  const paths: string[] = [];
+  const volatile: string[] = [];
+  let skipCi = false, push = true, final = isOn(env.FINAL);
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--skip-ci') skipCi = true;
+    else if (a === '--no-push') push = false;
+    else if (a === '--final') final = true;
+    else if (a === '--volatile') volatile.push(...(argv[++i] ?? '').split(',').map((k) => k.trim()).filter(Boolean));
+    else if (a.startsWith('--volatile=')) volatile.push(...a.slice(11).split(',').map((k) => k.trim()).filter(Boolean));
+    else if (a.startsWith('-')) throw new Error(`unknown option ${a}`);
+    else paths.push(a);
+  }
+  return {
+    paths, volatile, skipCi, push, final,
+    after: parseSquashAfter(env.SQUASH_AFTER),
+    branch: (env.SQUASH_BRANCH || env.GITHUB_REF_NAME || 'main').trim(),
+    remote: (env.SQUASH_REMOTE || 'origin').trim(),
+    dryRun: isOn(env.DRY_RUN),
+  };
+}
+
+if (require.main === module) {
+  try {
+    // the repo this script belongs to, whatever folder it is started from
+    dataCommit({ ...parseArgs(process.argv.slice(2), process.env), cwd: join(__dirname, '..'), log: (line) => console.log(line) });
+  } catch (e) {
+    console.error(`data-commit: ${(e as Error).message}`);
+    process.exit(1);
+  }
+}
