@@ -2,9 +2,9 @@ name: Update VictoryShares ETF data
 
 on:
   schedule:
-    - cron: '37 9 * * 1-5'
+    - cron: '40 9 * * 1-5'
       timezone: America/New_York
-    - cron: '17 20 * * 1-5'
+    - cron: '10 20 * * 1-5'
       timezone: America/New_York
   workflow_dispatch:
     inputs:
@@ -129,7 +129,7 @@ on:
         default: ""
         type: string
       advanced:
-        description: 'JSON object of supported control overrides not exposed above (keys are UPPER_CASE control names, values are scalars); nonblank individual inputs win'
+        description: 'JSON object of supported control overrides not exposed above (keys are UPPER_CASE control names, values are scalars); nonblank individual inputs win; lowercase run options: starter (an automatic start, the slot guard applies), attempt'
         required: false
         default: '{}'
         type: string
@@ -142,7 +142,37 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  slot-guard:
+    # one successful run per slot (morning 9:30-19:59, evening 20:00-9:29 New York) for automatic starts: the schedule
+    # and a dispatch with advanced {"starter": ...}; a manual run and a retry always run (scripts/slot-guard.ts)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      run: ${{ steps.guard.outputs.run }}
+    steps:
+      - name: Checkout the guard only
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/slot-guard.ts
+          sparse-checkout-cone-mode: false
+      - name: Setup bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: One successful run per slot
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISPATCH_INPUTS: ${{ toJSON(inputs) }}
+        run: bun ./scripts/slot-guard.ts guard
+
   update-data:
+    needs: slot-guard
+    if: needs.slot-guard.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -168,7 +198,8 @@ jobs:
             import { appendFile } from "node:fs/promises";
             // schedule runs have no dispatch inputs: file defaults apply as-is
             const inputs = JSON.parse(process.env.DISPATCH_INPUTS || "{}") || {};
-            const advanced = JSON.parse(inputs.advanced || "{}");
+            // starter, attempt and retry_test are run options of scripts/slot-guard.ts, not controls
+            const { starter, attempt, retry_test, ...advanced } = JSON.parse(inputs.advanced || "{}") || {};
             const individual = Object.fromEntries(Object.entries(inputs)
               .filter(([key]) => key !== "advanced")
               .map(([key, value]) => [key.toUpperCase(), value]));
@@ -186,21 +217,10 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          SQUASH_AFTER: ${{ vars.SQUASH_AFTER }}
         run: |
-          git add api/victoryshares
-          if git diff --cached --quiet -- api/victoryshares; then
-            echo "api/victoryshares is already up to date"
-            exit 0
-          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "chore(data): update VictoryShares ETF data"
-          # Runtime-only auth; no token/header stored in URL, file or Git config.
-          push() { git -c credential.helper= -c credential.helper='!f() { if test "$1" = get; then printf "username=x-access-token\npassword=%s\n" "$GITHUB_TOKEN"; fi; }; f' push; }
-          # main may have moved while the updater ran (merges, other pushes): rebase the data commit and retry
-          for attempt in 1 2 3 4; do
-            push && exit 0
-            echo "push rejected: rebasing onto origin/${GITHUB_REF_NAME} (attempt ${attempt})"
-            git pull --rebase origin "${GITHUB_REF_NAME}" || exit 1
-          done
-          exit 1
+          # shared block: values that did not change commit nothing, 10+ data commits at the tip become one, one message,
+          # the token reaches git only for the push, main moved -> rebase and retry
+          bun ./scripts/data-commit.ts api/victoryshares
