@@ -8,17 +8,21 @@
  *
  * Byte-identical in every repo with a computed data schedule: installed by
  * `.claude/tools/etfs/etf-std/apply-slot-guard.ts`, checked by `check-scripts.ts`, never edited in one repo.
- * Plan: `.claude/docs/plans/data-update-schedule.md` sections 4.2 and 4.3.
+ * Plans: `.claude/docs/plans/data-update-schedule.md` sections 4.2 and 4.3, `.claude/docs/plans/data-update-rounds.md` section 6.
  *
- * SLOTS (New York time, workdays): morning = 9:30 to 19:59, evening = 20:00 to 9:29 of the next workday (Friday evening
- * runs until Monday 9:29). The cron lines of a repo start inside its slots; GitHub may start them hours late.
+ * SLOTS (New York time): the repo's OWN cron lines are the truth. The guard job checks out this file and the workflow file
+ * (named by GITHUB_WORKFLOW_REF, default update-data.yml) and reads its `- cron: '<m> <h> * * <days>'` lines (single minute,
+ * single hour, days as a-b, a list or *, followed by `timezone: America/New_York`). A slot runs from one planned start to the
+ * next one (Friday's last slot until Saturday's first start, or until Monday for a repo with 1-5 lines only). GitHub may
+ * start a cron hours late: a late start serves the slot it lands in, and the next cron in that slot is a no-op.
  *
  * guard   first job of update-data.yml. An AUTOMATIC start (event `schedule`, or a dispatch whose `advanced` input
  *         carries `"starter"`, e.g. the Mac's `{"starter":"mac"}`) asks the API for the newest successful run of this
- *         workflow; when that run started inside the current slot it prints `slot already served by run <id>` and
+ *         workflow; when that run started inside the current slot, or less than the quiet time ago (a quarter of the smallest distance
+ *         between two planned minutes of the repo, at most 60 minutes), it prints `slot already served by run <id>` and
  *         writes `run=false` (the update job is skipped, the run ends green in seconds). A manual run (no starter) and a
- *         retry (`"attempt": 2`) always run. A failed run never serves a slot. An API error answers "not served": a
- *         doubled run is cheaper than a missed slot.
+ *         retry (`"attempt": 2`) always run. A failed run never serves a slot. An API error, or no readable cron
+ *         line, answers "not served": a doubled run is cheaper than a missed slot.
  * retry   last step of the update job of a spec with `retryWhenAllFailed` (the jina brands). It reads the updater log;
  *         when the shared `[ done ] N funds: ... F failed` line has F == N > 0, it dispatches this workflow ONCE more
  *         (`"attempt": 2` in `advanced`, the other inputs as given) with the run's own GITHUB_TOKEN: a new run gets a
@@ -29,17 +33,17 @@
  * USAGE (in the workflow; env GITHUB_* of the runner, GH_TOKEN = github.token, DISPATCH_INPUTS = toJSON(inputs))
  *   bun ./scripts/slot-guard.ts guard
  *   bun ./scripts/slot-guard.ts retry <updater log file>
- *   bun ./scripts/slot-guard.ts slot [ISO time]          # prints the slot of now (or of the time), for a local look
+ *   bun ./scripts/slot-guard.ts slot [ISO time]          # prints the slot of now (or of the time) and the next start, for a local look
  * =============================================================================
  */
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 export const SLOT_TIMEZONE = 'America/New_York';
-/** Slot starts in minutes after New York midnight, latest first. */
-const SLOT_STARTS = [{ name: 'evening', minutes: 20 * 60 }, { name: 'morning', minutes: 9 * 60 + 30 }];
-const WORKDAY = [false, true, true, true, true, true, false]; // getUTCDay of the wall-clock date: Sunday 0
 const MINUTE = 60_000;
+/** The longest quiet time after a run, in minutes. */
+export const QUIET_MAX = 60;
 
 /** Wall-clock minutes of `at` in New York, as a sortable number (minutes of Date.UTC of the local parts). */
 export function wallMinutes(at: Date): number {
@@ -49,26 +53,72 @@ export function wallMinutes(at: Date): number {
   return Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour), Number(parts.minute)) / MINUTE;
 }
 
-export type Slot = { name: string; start: number; label: string };
+/** One planned start: minute of the day, and the weekdays it applies to (0 = Sunday, as getUTCDay of the wall-clock date). */
+export type Planned = { minute: number; days: number[] };
 
-/** The slot `now` belongs to: the latest workday slot start at or before it (New York wall clock). */
-export function slotOf(now: Date): Slot {
-  const wall = wallMinutes(now);
-  const day = Math.floor(wall / 1440);
-  for (let back = 0; back <= 7; back++) {
-    const d = day - back;
-    if (!WORKDAY[new Date(d * 1440 * MINUTE).getUTCDay()]) continue;
-    for (const s of SLOT_STARTS) {
-      const start = d * 1440 + s.minutes;
-      if (start <= wall) return { name: s.name, start, label: `${new Date(d * 1440 * MINUTE).toISOString().slice(0, 10)} ${s.name}` };
-    }
+function parseDays(field: string): number[] | null {
+  if (field === '*') return [0, 1, 2, 3, 4, 5, 6];
+  const out = new Set<number>();
+  for (const part of field.split(',')) {
+    const m = part.match(/^(\d)(?:-(\d))?$/);
+    if (!m) return null;
+    const a = Number(m[1]), b = m[2] === undefined ? a : Number(m[2]);
+    if (a > 7 || b > 7 || a > b) return null;
+    for (let d = a; d <= b; d++) out.add(d % 7);
   }
-  throw new Error(`no workday slot within 7 days before ${now.toISOString()}`);
+  return Array.from(out);
 }
 
-/** True when a successful run that started at `lastSuccess` lies inside the slot of `now`. */
-export function served(lastSuccess: Date | null, now: Date): boolean {
-  return lastSuccess !== null && !Number.isNaN(lastSuccess.getTime()) && wallMinutes(lastSuccess) >= slotOf(now).start;
+/** The planned starts of a workflow file: every `- cron: '<m> <h> * * <days>'` line that is followed by `timezone: America/New_York`.
+ *  A line it cannot read (other shape, other timezone) is left out; the result may be empty. */
+export function parseCrons(text: string): Planned[] {
+  const lines = text.split('\n');
+  const out: Planned[] = [];
+  lines.forEach((line, i) => {
+    const c = line.match(/^\s*-\s*cron:\s*['"]([^'"]+)['"]\s*(?:#.*)?$/);
+    if (!c) return;
+    const tz = (lines[i + 1] ?? '').match(/^\s*timezone:\s*['"]?([^'"\s#]+)/);
+    if (!tz || tz[1] !== SLOT_TIMEZONE) return;
+    const f = c[1].trim().split(/\s+/);
+    if (f.length !== 5 || !/^\d{1,2}$/.test(f[0]) || !/^\d{1,2}$/.test(f[1]) || f[2] !== '*' || f[3] !== '*') return;
+    const minute = Number(f[0]), hour = Number(f[1]), days = parseDays(f[4]);
+    if (minute > 59 || hour > 23 || !days) return;
+    out.push({ minute: hour * 60 + minute, days });
+  });
+  return out;
+}
+
+export type Slot = { start: number; next: number; label: string };
+
+const dateOf = (day: number) => new Date(day * 1440 * MINUTE).toISOString().slice(0, 10);
+const clock = (minuteOfDay: number) => `${Math.floor(minuteOfDay / 60)}:${String(minuteOfDay % 60).padStart(2, '0')}`;
+/** `2026-12-10 12:19` of a wall-clock minute number. */
+export const wallLabel = (wall: number) => `${dateOf(Math.floor(wall / 1440))} ${clock(wall % 1440)}`;
+
+/** The slot `now` belongs to: from the latest planned start at or before it until the next one (New York wall clock). */
+export function slotOf(now: Date, planned: Planned[]): Slot {
+  const wall = wallMinutes(now);
+  const day = Math.floor(wall / 1440);
+  const starts = (d: number) => planned.filter((p) => p.days.includes(new Date(d * 1440 * MINUTE).getUTCDay())).map((p) => d * 1440 + p.minute).sort((a, b) => a - b);
+  let start: number | null = null, next: number | null = null;
+  for (let back = 0; back <= 8 && start === null; back++) start = starts(day - back).filter((t) => t <= wall).pop() ?? null;
+  for (let fwd = 0; fwd <= 8 && next === null; fwd++) next = starts(day + fwd).find((t) => t > wall) ?? null;
+  if (start === null || next === null) throw new Error(`no planned start within 8 days around ${now.toISOString()}`);
+  return { start, next, label: wallLabel(start) };
+}
+
+/** Quiet time in minutes: a quarter of the smallest distance between two planned minutes of the day, at most QUIET_MAX. */
+export function quietMinutes(planned: Planned[]): number {
+  const m = Array.from(new Set(planned.map((p) => p.minute))).sort((a, b) => a - b);
+  let gap = Infinity;
+  for (let i = 1; i < m.length; i++) gap = Math.min(gap, m[i] - m[i - 1]);
+  return Math.min(QUIET_MAX, Math.floor(gap / 4));
+}
+
+/** True when a successful run that started at `lastSuccess` lies inside the slot of `now`, or started less than the quiet time ago. */
+export function served(lastSuccess: Date | null, now: Date, planned: Planned[]): boolean {
+  if (lastSuccess === null || Number.isNaN(lastSuccess.getTime())) return false;
+  return wallMinutes(lastSuccess) >= slotOf(now, planned).start || now.getTime() - lastSuccess.getTime() < quietMinutes(planned) * MINUTE;
 }
 
 export type RunOptions = { starter: string; attempt: number; retryTest: boolean; inputs: Record<string, string>; advanced: Record<string, unknown> };
@@ -131,6 +181,12 @@ function workflowFile(env: NodeJS.ProcessEnv): string {
   return m ? m[1] : 'update-data.yml';
 }
 
+/** The text of this repo's workflow file (the repo root is the parent of scripts/), or null when it cannot be read. */
+export function readWorkflow(env: NodeJS.ProcessEnv = process.env): string | null {
+  const file = join(__dirname, '..', '.github', 'workflows', workflowFile(env));
+  try { return existsSync(file) ? readFileSync(file, 'utf8') : null; } catch { return null; }
+}
+
 async function runnerIp(): Promise<string> {
   try {
     const r = await fetch('https://checkip.amazonaws.com', { signal: AbortSignal.timeout(5000) });
@@ -154,18 +210,22 @@ function output(env: NodeJS.ProcessEnv, line: string): void {
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `${line}\n`);
 }
 
-export async function guard(env: NodeJS.ProcessEnv = process.env, now = new Date(), last: (env: NodeJS.ProcessEnv) => Promise<LastRun> = lastSuccessfulRun): Promise<boolean> {
-  const slot = slotOf(now);
+export async function guard(env: NodeJS.ProcessEnv = process.env, now = new Date(), last: (env: NodeJS.ProcessEnv) => Promise<LastRun> = lastSuccessfulRun, workflow: (env: NodeJS.ProcessEnv) => string | null = readWorkflow): Promise<boolean> {
   const decision = guardDecision(env.GITHUB_EVENT_NAME ?? '', runOptions(env.DISPATCH_INPUTS));
   let run = true;
-  if (!decision.check) console.log(`slot ${slot.label}: ${decision.why}`);
+  let planned: Planned[] = [];
+  try { planned = parseCrons(workflow(env) ?? ''); } catch { planned = []; }
+  let label = '(no planned start)';
+  if (planned.length) label = slotOf(now, planned).label;
+  if (!decision.check) console.log(`slot ${label}: ${decision.why}`);
+  else if (!planned.length) console.log(`slot ${label}: no readable cron line in the workflow file, ${decision.why} runs`);
   else {
     try {
       const prev = await last(env);
-      if (prev && served(prev.startedAt, now)) { run = false; console.log(`slot ${slot.label}: slot already served by run ${prev.id} (started ${prev.startedAt.toISOString()}), ${decision.why} ends here`); }
-      else console.log(`slot ${slot.label}: not served yet${prev ? ` (last successful run ${prev.id} started ${prev.startedAt.toISOString()})` : ''}, ${decision.why} runs`);
+      if (prev && served(prev.startedAt, now, planned)) { run = false; console.log(`slot ${label}: slot already served by run ${prev.id} (started ${prev.startedAt.toISOString()}), ${decision.why} ends here`); }
+      else console.log(`slot ${label}: not served yet${prev ? ` (last successful run ${prev.id} started ${prev.startedAt.toISOString()})` : ''}, ${decision.why} runs`);
     } catch (e) {
-      console.log(`slot ${slot.label}: cannot read the last successful run (${e instanceof Error ? e.message : String(e)}), ${decision.why} runs`);
+      console.log(`slot ${label}: cannot read the last successful run (${e instanceof Error ? e.message : String(e)}), ${decision.why} runs`);
     }
   }
   output(env, `run=${run}`);
@@ -197,7 +257,12 @@ async function main(): Promise<void> {
   const [cmd, arg] = process.argv.slice(2);
   if (cmd === 'guard') await guard();
   else if (cmd === 'retry') await retry(arg ?? '');
-  else if (cmd === 'slot') { const s = slotOf(arg ? new Date(arg) : new Date()); console.log(`${s.label} (since ${Math.floor((s.start % 1440) / 60)}:${String(s.start % 60).padStart(2, '0')} New York)`); }
+  else if (cmd === 'slot') {
+    const planned = parseCrons(readWorkflow() ?? '');
+    if (!planned.length) { console.error('slot: no readable cron line in the workflow file'); process.exitCode = 1; return; }
+    const s = slotOf(arg ? new Date(arg) : new Date(), planned);
+    console.log(`${s.label} (since ${clock(s.start % 1440)} New York), next start ${wallLabel(s.next)}, quiet time ${quietMinutes(planned)} min`);
+  }
   else { console.error('usage: bun ./scripts/slot-guard.ts guard | retry <log> | slot [ISO time]'); process.exitCode = 2; }
 }
 
