@@ -1806,10 +1806,124 @@ setupActionsMenu();
 // 3. Theme & small helpers
 // =========================================================================
 
-function applyTheme(dark: boolean): void {
-  document.documentElement.classList.toggle('dark', dark);
-  el.themeToggle.textContent = dark ? '☀️' : '🌙';
+// ---- ui-std theme: start (ui-std theme-block.tsx, ported by theme.ts) ----
+// Pattern theme-toggle (.claude/docs/patterns/theme-toggle): one button cycles light -> dark -> system -> light.
+// system follows the OS setting live and carries an "A" on the icon; the icon is the theme in use (sun = light, moon = dark).
+// ?theme=dark|light in the address wins until the first click and is never saved (a page shown in a frame takes its host's theme).
+// The boot script in index.html repeats themeIsDark() before the first paint; ui-std theme.test.ts keeps both in step
+const DEFAULT_THEME_MODE = 'system';
+const DARK_QUERY = '(prefers-color-scheme: dark)';
+
+function isThemeMode(value: unknown): boolean {
+  return value === 'light' || value === 'dark' || value === 'system';
 }
+
+function nextThemeMode(mode: string): string {
+  return mode === 'light' ? 'dark' : mode === 'dark' ? 'system' : 'light';
+}
+
+function isDarkTheme(mode: string, systemDark: boolean): boolean {
+  return mode === 'system' ? systemDark : mode === 'dark';
+}
+
+function themeIcon(mode: string, systemDark: boolean): { icon: string; auto: boolean } {
+  return { icon: isDarkTheme(mode, systemDark) ? '🌙' : '☀️', auto: mode === 'system' };
+}
+
+function themeTitle(mode: string, systemDark: boolean): string {
+  if (mode === 'light') return 'Light theme. Click: dark theme';
+  if (mode === 'dark') return 'Dark theme. Click: system theme';
+  return systemDark ? 'System theme, now dark. Click: light theme' : 'System theme, now light. Click: light theme';
+}
+
+function forcedTheme(search: string): string | null {
+  let value: string | null = null;
+  try { value = new URLSearchParams(search).get('theme'); } catch { value = null; }
+  return value === 'dark' || value === 'light' ? value : null;
+}
+
+function readThemeMode(): string {
+  try {
+    const value = localStorage.getItem(THEME_KEY);
+    return isThemeMode(value) ? String(value) : DEFAULT_THEME_MODE;
+  } catch {
+    return DEFAULT_THEME_MODE;
+  }
+}
+
+function saveThemeMode(mode: string): void {
+  try { localStorage.setItem(THEME_KEY, mode); } catch { /* blocked storage: the choice lives until reload */ }
+}
+
+const themeState = { mode: DEFAULT_THEME_MODE, systemDark: false, forced: forcedTheme(location.search) };
+// called with the new look after it changed (Stocks redraws its ticker page and the frame inside it)
+const themeListeners: Array<(dark: boolean) => void> = [];
+// an app with translations replaces it (Stocks: text => t(text)); the English title is the key
+let themeWords: (text: string) => string = text => text;
+
+function themeIsDark(): boolean {
+  return themeState.forced ? themeState.forced === 'dark' : isDarkTheme(themeState.mode, themeState.systemDark);
+}
+
+function paintTheme(dark: boolean): void {
+  const root = document.documentElement;
+  root.classList.toggle('dark', dark);
+  root.style.backgroundColor = dark ? '#0f172a' : '#f8fafc';
+  root.style.colorScheme = dark ? 'dark' : 'light';
+}
+
+function applyTheme(): void {
+  const dark = themeIsDark();
+  const root = document.documentElement;
+  const changed = root.classList.contains('dark') !== dark;
+  paintTheme(dark);
+  root.dataset.themeMode = themeState.mode;
+  const button = el.themeToggle;
+  const icon = themeState.forced ? { icon: dark ? '🌙' : '☀️', auto: false } : themeIcon(themeState.mode, themeState.systemDark);
+  const title = themeWords(themeState.forced ? (dark ? 'Dark theme. Click: system theme' : 'Light theme. Click: dark theme') : themeTitle(themeState.mode, themeState.systemDark));
+  button.textContent = icon.icon;
+  if (icon.auto) {
+    const badge = document.createElement('span');
+    badge.className = 'theme-auto';
+    badge.setAttribute('aria-hidden', 'true');
+    badge.setAttribute('data-auto', '');
+    badge.textContent = 'A';
+    button.appendChild(badge);
+  }
+  button.title = title;
+  button.setAttribute('aria-label', title);
+  button.setAttribute('data-theme-button', themeState.forced ? themeState.forced : themeState.mode);
+  if (changed) themeListeners.forEach(listener => listener(dark));
+}
+
+function cycleTheme(): void {
+  themeState.mode = themeState.forced ? nextThemeMode(themeState.forced) : nextThemeMode(themeState.mode);
+  themeState.forced = null;
+  saveThemeMode(themeState.mode);
+  applyTheme();
+}
+
+function setupTheme(): void {
+  themeState.mode = readThemeMode();
+  let query: MediaQueryList | null = null;
+  try { query = window.matchMedia(DARK_QUERY); } catch { query = null; }
+  if (query) {
+    themeState.systemDark = query.matches;
+    query.addEventListener('change', event => { themeState.systemDark = event.matches; applyTheme(); });
+  }
+  // another tab of this app, or the investments shell, saved a mode under this app's key: follow it, write nothing
+  window.addEventListener('storage', event => {
+    if (event.key !== THEME_KEY || themeState.forced) return;
+    themeState.mode = isThemeMode(event.newValue) ? String(event.newValue) : DEFAULT_THEME_MODE;
+    applyTheme();
+  });
+  // paper is always light
+  window.addEventListener('beforeprint', () => paintTheme(false));
+  window.addEventListener('afterprint', () => applyTheme());
+  el.themeToggle.addEventListener('click', cycleTheme);
+  applyTheme();
+}
+// ---- ui-std theme: end ----
 
 function escapeHtml(value: unknown): string {
   return String(value ?? '').replace(/[&<>"']/g, char => ({
@@ -4498,12 +4612,6 @@ function handleUploadedFile(file: File): void {
 }
 
 function bindEvents(): void {
-  el.themeToggle.addEventListener('click', () => {
-    const dark = !document.documentElement.classList.contains('dark');
-    localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light');
-    applyTheme(dark);
-  });
-
   el.searchInput.addEventListener('input', () => {
     setCurrentQuery(el.searchInput.value.trim());
     updateSearchClearBtn();
@@ -4630,7 +4738,7 @@ function init(): void {
   if (siteState.activeTab) state.activeTab = siteState.activeTab;
   restoreSearches(siteState.sheetFilter);
   restoreTabSorts();
-  applyTheme(localStorage.getItem(THEME_KEY) === 'dark');
+  setupTheme();
   bindEvents();
   syncSearchInput();
   fitTableHeight();
@@ -4984,9 +5092,13 @@ function guideTopics(): GuideTopic[] {
       id: 'search',
       title: 'Search',
       body: [
-        'The search box keeps the rows that contain what you type: on the catalog the ticker, the fund name, the category and other fields of a fund, on the Watchlist and the detail tabs the cells of their rows. ✕ clears it.',
-        'Every tab keeps its own search, so the catalog query stays while you look at a fund\'s holdings.',
-      ],
+        'The search box at the left of the toolbar keeps the rows that contain what you type. On the catalog it looks in the ticker, fund name, category, exchange, expense ratio, NAV, net assets, dates, dividend frequency, CUSIP and ISIN of every fund; on the Watchlist and a fund\'s tabs it looks in the cells of that tab, so holdings, CUSIPs and SEDOLs are found there.',
+        'The text is matched as one phrase, in any case: dividend equity finds the names where these two words stand next to each other in this order, while a single word, a ticker such as schd, a category or a CUSIP narrows the catalog at once. Start with one short word and add more only when too many rows are left.',
+      ].concat(document.getElementById('search-hint') ? [
+        'Click the empty search box, or press / anywhere on the page outside a field, and a hint opens under it: what the search looks in and examples taken from this brand\'s own funds. A click on an example, or the down arrow and Enter, puts it into the box and runs it; Esc, Tab, a click elsewhere or the first typed letter closes the hint.',
+      ] : []).concat([
+        '✕ clears the search and keeps the cursor in the box. Every tab keeps its own search, so the catalog query stays while you look at a fund\'s holdings. Numbers and ranges, such as a yield over 3% or net assets over 1B, go into the filter row under the headers: see Column filters and types.',
+      ]),
     },
     classes,
     common.filters,
@@ -5015,7 +5127,9 @@ function guideTopics(): GuideTopic[] {
       id: 'theme',
       title: 'Theme and what this browser keeps',
       body: [
-        'The 🌙 or ☀️ button switches the dark and light theme.',
+        'The theme button is the last one of the top panel. It has three modes and a click moves to the next: Light, then Dark, then Auto, then Light again.',
+        'Light and Dark stay as you chose them. Auto follows the system setting of your device or browser and changes live, without a reload, when the system switches (for example at sunset); an A on the icon means Auto.',
+        'The icon shows the theme in use now, ☀️ on a light page and 🌙 on a dark one; hover it to read the mode in words. The choice is kept per app in this browser: each app remembers its own, and before the first click the page starts in Auto.',
         `The theme, the selection, the searches, the sort, the filters, the columns, the asset classes and the blacklist are kept in this browser (localStorage keys starting with ${FILTER_STORAGE_PREFIX}-); the funds' data is not stored. ☰ Clear resets them, the theme is kept.`,
       ],
     },

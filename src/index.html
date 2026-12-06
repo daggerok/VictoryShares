@@ -13,14 +13,24 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
   <link href="./index.css" type="text/css" rel="stylesheet" />
 
-  <!-- Synchronous theme init (prevents flash, same strategy as Amplify / iShares) -->
-  <script>
+  <!-- ui-std theme boot: start (no flash: the look is set before the first paint; same logic as the theme block of main.tsx, ported by theme.ts) -->
+  <meta name="color-scheme" content="light dark" />
+  <script id="theme-boot">
     (function () {
-      var dark = localStorage.getItem('victoryshares-theme') === 'dark';
-      document.documentElement.classList.toggle('dark', dark);
-      document.documentElement.style.backgroundColor = dark ? '#0f172a' : '#f8fafc';
+      var m = 'system', f = null, sys = false;
+      try { var v = localStorage.getItem('victoryshares-theme'); if (v === 'light' || v === 'dark' || v === 'system') m = v; } catch (e) {}
+      try { f = new URLSearchParams(location.search).get('theme'); } catch (e) {}
+      if (f !== 'dark' && f !== 'light') f = null;
+      try { sys = window.matchMedia('(prefers-color-scheme: dark)').matches; } catch (e) {}
+      var dark = f ? f === 'dark' : m === 'system' ? sys : m === 'dark';
+      var root = document.documentElement;
+      root.classList.toggle('dark', dark);
+      root.dataset.themeMode = m;
+      root.style.backgroundColor = dark ? '#0f172a' : '#f8fafc';
+      root.style.colorScheme = dark ? 'dark' : 'light';
     })();
   </script>
+  <!-- ui-std theme boot: end -->
 
 </head>
 <body class="min-h-screen font-sans bg-slate-50 text-slate-900 dark:bg-slate-900 dark:text-slate-100 transition-colors duration-300">
@@ -51,7 +61,7 @@
               <a href="#" data-feed-link="api/victoryshares/index.json" target="_blank" rel="noopener noreferrer" class="font-semibold text-blue-600 dark:text-blue-400 hover:underline">api/victoryshares/index.json</a> generated from
               <a href="https://www.vcm.com/products/victoryshares-etfs/victoryshares-etfs-list" target="_blank" rel="noopener noreferrer" class="font-semibold text-blue-600 dark:text-blue-400 hover:underline">official VictoryShares ETF catalog and fund JSON</a> + SEC EDGAR N-PORT-P (Victory Portfolios II, CIK 0001547580 — holdings fallback only) + Yahoo Finance (adjusted market-price history; no official daily NAV history)
             </span>
-            <button id="theme-toggle" class="ui-btn ui-sm ui-icon" title="Toggle Theme">🌙</button>
+            <button id="theme-toggle" class="ui-btn ui-sm ui-icon" title="System theme, now light. Click: light theme" aria-label="System theme, now light. Click: light theme" data-theme-button="system">☀️</button>
           </div>
         </nav>
 
