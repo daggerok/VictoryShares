@@ -9,7 +9,7 @@ import {
   nportHoldingsSheet, nportIsFresh, nportTickers, pageBasenames, paceRequest, parseAumRange, parseCatalog, parseDistributionPayload,
   holdingTicker, parseHistoryRange, parseHoldings, parseIssuerClientConfig, parseNportFiling, parsePremiumDiscount, parseRange, parseSecCompanyNames, parseSecFundTickers,
   parseYahooChart, performanceDateIso, readConfig, resolveControls, returnsFromCatalog, rotateSelection, runUpdate, runtimeControls,
-  useApiRoot, yahooChartUrl, yieldBasisOf,
+  priceRangeStart, useApiRoot, yahooChartUrl, yieldBasisOf,
 } from './update-data';
 
 // ---------------------------------------------------------------------------
@@ -468,6 +468,16 @@ describe('pipeline', () => {
     // dividendRate 0.25, the five growth keys null (never 0), one payment in the last year: payFrequency annual over 800 days of history
     for (const fund of indexOf(dir).funds) expect(DIVIDEND_KEYS.map((key) => fund.metrics[key])).toEqual([0.25, null, null, null, null, null, 1, 'annual']);
     expect([row.metrics.athPrice, row.metrics.high60d, row.metrics.athBasis, row.metrics.volatility1y]).toEqual([27.99, 27.99, expect.stringMatching(/^daily closes since \d{4}-\d{2}-\d{2}$/), expect.any(Number)]);
+    // the mock gives every fund 800 daily bars ending today, rising 0.01 a day to 27.99 (the clock moves the dates and the calendar months, so both are derived): 1W to 2Y are covered, 3Y to 10Y are null, the highest close of every covered window is the last one
+    const ranges = JSON.parse(readFileSync(join(dir, 'ranges.json'), 'utf8'));
+    expect([ranges.windows, ranges.counts, Object.keys(ranges.ranges)]).toEqual([['1W', '1M', '1Q', '6M', '1Y', '2Y', '3Y', '5Y', '10Y'], { symbols: 2 }, ['AAA', 'BBB']]);
+    const lastDay = new Date(world.end * 1000).toISOString().slice(0, 10);
+    const daysBack = (window: string): number => Math.round((Date.parse(`${lastDay}T00:00:00Z`) - Date.parse(`${priceRangeStart(lastDay, window)}T00:00:00Z`)) / 86400000);
+    expect(ranges.ranges.AAA).toEqual({
+      asOf: lastDay, close: 27.99, since: new Date((world.end - 799 * 86400) * 1000).toISOString().slice(0, 10),
+      low: [...['1W', '1M', '1Q', '6M', '1Y', '2Y'].map((window) => Math.round((27.99 - 0.01 * daysBack(window)) * 100) / 100), null, null, null],
+      high: [27.99, 27.99, 27.99, 27.99, 27.99, 27.99, null, null, null],
+    });
     const meta = metaOf(dir, 'AAA');
     expect(meta.expenseRatio).toMatchObject({ value: 0.39, net: 0.39, gross: 0.44 });
     expect(meta.history.totalRows).toBe(800);
@@ -528,6 +538,7 @@ describe('pipeline', () => {
     const world = newWorld(['AAA', 'BBB']); installWorld(world);
     await runUpdate(controlsFor());
     const before = readTree(dir);
+    const rangesBefore = JSON.parse(readFileSync(join(dir, "ranges.json"), "utf8")).ranges.AAA;
     const rowsBefore = indexOf(dir).funds;
     world.navOf = { AAA: '30.00', BBB: '31.00' };
     world.failYahoo.add('AAA');
@@ -535,6 +546,7 @@ describe('pipeline', () => {
     const after = readTree(dir);
     for (const path of Object.keys(before)) if (path.includes('/AAA/')) expect(after[path]).toBe(before[path]);
     expect(rowOf(dir, 'AAA')).toEqual(rowsBefore.find((row: { ticker: string }) => row.ticker === 'AAA'));
+    expect(JSON.parse(readFileSync(join(dir, "ranges.json"), "utf8")).ranges.AAA).toEqual(rangesBefore);
     expect(rowOf(dir, 'BBB').navValue).toBe(31);
   });
 });
