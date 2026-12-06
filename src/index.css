@@ -295,7 +295,6 @@ textarea.ui-input{height:auto;padding:.5rem .75rem;line-height:1.4}
     .busy-overlay[hidden]{display:none}
     .busy-spinner{width:34px;height:34px;border-radius:50%;border:3px solid rgba(100,116,139,.3);border-top-color:#3b82f6;animation:busySpin .8s linear infinite}
     @keyframes busySpin{to{transform:rotate(360deg)}}
-    @media (prefers-color-scheme:dark){.busy-overlay{background:rgba(15,23,42,.7);color:#cbd5e1}}
     html.dark .busy-overlay{background:rgba(15,23,42,.7);color:#cbd5e1}
     @media (prefers-reduced-motion:reduce){.busy-spinner{animation-duration:2.4s}}
     .closed-badge{display:inline-block;margin-left:.375rem;padding:0 .4rem;border:1px solid var(--ui-danger-line);border-radius:var(--ui-r-pill);background:var(--ui-danger-soft);color:var(--ui-danger-text);font-size:var(--ui-fs-badge);font-weight:600;line-height:1.05rem;white-space:nowrap;vertical-align:middle;text-decoration:none}
@@ -519,3 +518,8 @@ textarea.ui-input{height:auto;padding:.5rem .75rem;line-height:1.4}
 .guide-item p{margin:.2rem 0 0;color:var(--ui-muted)}
 .guide-badge{cursor:default;opacity:1}
 /* ui-std guide: end */
+
+/* ---- ui-std theme: start (ui-std theme.css, ported by theme.ts) ---- */
+#theme-toggle{position:relative}
+#theme-toggle .theme-auto{position:absolute;top:1px;right:2px;font-size:8px;font-weight:700;line-height:1;pointer-events:none}
+/* ---- ui-std theme: end ---- */
