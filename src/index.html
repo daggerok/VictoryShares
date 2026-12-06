@@ -70,12 +70,12 @@
 
           <!-- Search is view-scoped: each tab keeps its own query. The ✕ button
                clears only the active tab's filter (same glyph as the Use-column blacklist). -->
-          <div class="am-row w-full lg:w-auto shrink-0">
-            <div class="relative flex items-center lg:w-96">
+          <div class="am-row w-full lg:w-auto lg:flex-1 lg:min-w-[8rem] lg:max-w-sm">
+            <div class="relative flex items-center">
               <input
                 type="text"
                 id="search-input"
-                placeholder="Search ETFs, fund names, holdings, tickers, CUSIPs, ISINs..."
+                placeholder="Search ETFs..." aria-label="Search ETFs" aria-describedby="search-help" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"
                 disabled
                 class="ui-input w-full pr-8"
               />
@@ -86,6 +86,10 @@
                 title="Clear search filter"
                 aria-label="Clear search filter"
               >✕</button>
+              <!-- ui-std search hint: start (search-hint.html, ported by search-hint.ts): the description of the search and its hint panel, filled by the search hint block of main.tsx -->
+              <span id="search-help" class="sr-only"></span>
+              <div id="search-hint" class="sh-panel ui-pop" hidden><div id="search-hint-list" role="listbox" aria-label="Search examples"></div></div>
+              <!-- ui-std search hint: end -->
             </div>
           </div>
 

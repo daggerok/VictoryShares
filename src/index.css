@@ -523,3 +523,24 @@ textarea.ui-input{height:auto;padding:.5rem .75rem;line-height:1.4}
 #theme-toggle{position:relative}
 #theme-toggle .theme-auto{position:absolute;top:1px;right:2px;font-size:8px;font-weight:700;line-height:1;pointer-events:none}
 /* ---- ui-std theme: end ---- */
+
+/* ---- ui-std search hint: start (search-hint.css, ported by search-hint.ts; design .claude/reports/2026-12-05-search-hint-design.md) ---- */
+/* the empty field gives the room of its hidden ✕ to the short placeholder; a long tab label ends in an ellipsis instead of pushing anything */
+#search-input:placeholder-shown{padding-right:.75rem;text-overflow:ellipsis}
+#search-help{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+/* the hint panel under the field: the look of the dropdown panels, width set by sizeSearchPanel (never narrower than its content) */
+.sh-panel{position:absolute;left:0;right:auto;top:100%;margin-top:.5rem;z-index:60;max-height:min(28rem,50vh);overflow-y:auto;padding:.375rem;opacity:1;transform:none;transition:none}
+.sh-panel[hidden]{display:none}
+/* the toolbar card paints over the table card while the panel (or the hub's suggestions) hangs out of it */
+.am-bar:has(#search-hint:not([hidden])),.am-bar:has(#search-suggest:not([hidden])){position:relative;z-index:50}
+.sh-text,.sh-foot{margin:0;padding:.4rem .5rem;font-size:var(--ui-fs-sm,.75rem);line-height:1.35;color:var(--ui-muted,#64748b)}
+.sh-opt{min-height:34px}
+.sh-q{flex:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:var(--ui-fs-sm,.75rem);color:var(--ui-text,#0f172a)}
+.sh-note{flex:1 1 auto;min-width:0;text-align:right;color:var(--ui-muted,#64748b)}
+.sh-note.sh-left{text-align:left;color:var(--ui-text-2,#334155)}
+.sh-field{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ui-text-2,#334155)}
+.dark .sh-text,.dark .sh-foot,.dark .sh-note{color:var(--ui-muted,#94a3b8)}
+.dark .sh-q{color:var(--ui-text,#f1f5f9)}
+.dark .sh-note.sh-left,.dark .sh-field{color:var(--ui-text-2,#e2e8f0)}
+@media (pointer:coarse){.sh-opt{min-height:44px}.sh-foot{display:none}}
+/* ---- ui-std search hint: end ---- */
