@@ -2762,9 +2762,7 @@ function syncSearchInput(): void {
   if (document.activeElement !== el.searchInput && el.searchInput.value !== query) {
     el.searchInput.value = query;
   }
-  el.searchInput.placeholder = isEtfCatalogTab(state.activeTab)
-    ? 'Search ETFs, fund names, holdings, tickers, CUSIPs/ISINs, SEDOLs...'
-    : `Search ${tabLabel(state.activeTab)}...`;
+  syncSearchPlaceholder(isEtfCatalogTab(state.activeTab) ? '' : tabLabel(state.activeTab));
   updateSearchClearBtn();
 }
 
@@ -5139,6 +5137,320 @@ function guideTopics(): GuideTopic[] {
 
 setupGuide();
 // ---- ui-std guide: end ----
+
+// ---- ui-std search hint: start (ui-std search-hint-block.tsx and the app part, ported by search-hint.ts) ----
+// =========================================================================
+// ui-std search hint (owner 2026-12-05: "do that in the way, that all our repos will be doing stuff similarly which are using the same
+// solution template"; design .claude/reports/2026-12-05-search-hint-design.md): the empty search says only `Search <things>...`, and the
+// manual is a hint panel under it that opens when the empty field gets the focus on a catalog tab (click, Tab or the `/` key): what the
+// search looks in, examples that run when chosen, the field names (hub, Stocks) and a row that opens the 📖 Guide. Shared block
+// .claude/tools/etfs/ui-std/search-hint-block.tsx, ported by search-hint.ts; the app part right below it (search-hint-brand.tsx,
+// search-hint-hub.tsx or search-hint-stocks.tsx) says what this app searches: SEARCH_THINGS, searchHintContent(), openSearchGuide()
+// =========================================================================
+
+type SearchExample = { q: string; note: string };
+type SearchHintContent = { sentence: string; examples: SearchExample[]; fields: string[]; more: string };
+
+// ---- search hint: pure (ui-std/search-hint.test.ts cuts this part out and runs it) ----
+
+/** The placeholder: `Search <things>...` on a catalog tab (tab ''), else `Search <tab label>...`. */
+function searchPlaceholder(things: string, tab: string): string {
+  return tab ? `Search ${tab}...` : `Search ${things}...`;
+}
+
+/** The accessible name of the field: the placeholder without its trailing dots. */
+function searchLabel(placeholder: string): string {
+  return String(placeholder || '').replace(/(\.\.\.|…)\s*$/, '').trim();
+}
+
+/** The placeholder text is whole inside the field: text <= field - left padding - right padding - 2 px of borders. */
+function placeholderFits(textPx: number, fieldPx: number, padLeftPx: number, padRightPx: number): boolean {
+  return textPx <= fieldPx - padLeftPx - padRightPx - 2;
+}
+
+/** Width of the hint and suggestion panels: never narrower than the field, else the room to the toolbar's right edge, at most maxPx. */
+function searchPanelWidth(fieldPx: number, barInnerPx: number, maxPx: number): number {
+  return Math.max(fieldPx, Math.min(barInnerPx, maxPx));
+}
+
+/** The hint panel shows while the field is empty, focused and on a catalog tab. */
+function hintShown(value: string, catalogTab: boolean, focused: boolean): boolean {
+  return value === '' && catalogTab && focused;
+}
+
+/** The next active option for a key (ArrowDown and ArrowUp wrap, Home, End); -1 means none. */
+function hintMove(active: number, count: number, key: string): number {
+  if (count <= 0) return -1;
+  if (key === 'ArrowDown') return active < 0 || active >= count - 1 ? 0 : active + 1;
+  if (key === 'ArrowUp') return active <= 0 ? count - 1 : active - 1;
+  if (key === 'Home') return 0;
+  if (key === 'End') return count - 1;
+  return active;
+}
+
+// ---- search hint: end of pure ----
+
+// an app with translations replaces these (Stocks: text => L(text)); the English text is the key
+let searchHintWords: (text: string) => string = text => text;
+let searchHintPlaceholder: (things: string, tab: string) => string = searchPlaceholder;
+const searchHintState = { open: false, active: -1, catalog: true, timer: 0 };
+const SEARCH_HINT_GUIDE = '📖 Guide: search, column filters and types';
+const SEARCH_HINT_FOOT = '↑ ↓ choose, Enter fills the search, Esc closes, / jumps to the search';
+
+function searchHintInput(): any {
+  return document.getElementById('search-input');
+}
+
+/** The screen reader description of the field (#search-help): the sentence of the panel, the fields, the arrow key. */
+function searchHelpText(): string {
+  if (!searchHintState.catalog) return searchHintWords('Keeps the rows of this tab that contain the typed text');
+  const content = searchHintContent();
+  const fields = content.fields.length ? ` ${searchHintWords('Fields')}: ${content.fields.join(' ')}.` : '';
+  return `${content.sentence}.${fields} ${searchHintWords('Press the down arrow for examples')}`;
+}
+
+/** Placeholder and accessible name for the active tab (tab '' = a catalog tab); off the catalog the hint closes. */
+function syncSearchPlaceholder(tab: string): void {
+  const input = searchHintInput();
+  if (!input) return;
+  const text = searchHintPlaceholder(SEARCH_THINGS, tab);
+  input.placeholder = text;
+  input.setAttribute('aria-label', searchLabel(text));
+  searchHintState.catalog = !tab;
+  const help = document.getElementById('search-help');
+  if (help) help.textContent = searchHelpText();
+  if (searchHintState.open && !searchHintState.catalog) setSearchHintOpen(false);
+  else if (searchHintState.open) renderSearchHint();
+}
+
+/** Sets panel.style.width by searchPanelWidth: the field, the room from the field's left edge to the toolbar's inner right edge, 26rem. */
+function sizeSearchPanel(panel: any): void {
+  const input = searchHintInput();
+  if (!input || !panel) return;
+  const field = input.getBoundingClientRect();
+  let room = field.width;
+  const bar: any = input.closest ? input.closest('.am-bar') : null;
+  if (bar) {
+    const box = bar.getBoundingClientRect();
+    const style = getComputedStyle(bar);
+    room = box.right - (parseFloat(style.borderRightWidth) || 0) - (parseFloat(style.paddingRight) || 0) - field.left;
+  }
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  panel.style.width = `${Math.round(searchPanelWidth(field.width, room, 26 * rem) * 100) / 100}px`;
+}
+
+function searchHintCount(): number {
+  return searchHintContent().examples.length + 1;
+}
+
+/** The active option: class, aria-selected and aria-activedescendant. */
+function paintSearchHintActive(): void {
+  const input = searchHintInput();
+  const panel: any = document.getElementById('search-hint');
+  if (!input || !panel) return;
+  const rows: any[] = Array.prototype.slice.call(panel.querySelectorAll('[role="option"]'));
+  rows.forEach((row, i) => {
+    const on = i === searchHintState.active;
+    row.classList.toggle('is-active', on);
+    row.setAttribute('aria-selected', String(on));
+  });
+  const active = rows[searchHintState.active];
+  if (active) {
+    input.setAttribute('aria-activedescendant', active.id);
+    if (active.scrollIntoView) active.scrollIntoView({ block: 'nearest' });
+  } else input.removeAttribute('aria-activedescendant');
+}
+
+/** The panel: the sentence, the fields line, the listbox (the examples and the Guide row), the more line, the keyboard footer. */
+function renderSearchHint(): void {
+  const panel: any = document.getElementById('search-hint');
+  if (!panel) return;
+  const content = searchHintContent();
+  const options = content.examples.map((example, i) => `<div class="dd-opt sh-opt" role="option" id="sh-o${i}" data-sh="${i}" aria-selected="false"><span class="sh-q">${escapeHtml(example.q)}</span><span class="sh-note">${escapeHtml(example.note)}</span></div>`).join('')
+    + `<div class="dd-opt sh-opt sh-guide" role="option" id="sh-o${content.examples.length}" data-sh="${content.examples.length}" aria-selected="false"><span class="sh-note sh-left">${escapeHtml(searchHintWords(SEARCH_HINT_GUIDE))}</span></div>`;
+  const fields = content.fields.length
+    ? `<p class="sh-text">${escapeHtml(searchHintWords('Fields'))}: ${content.fields.map(field => `<span class="sh-field">${escapeHtml(field)}</span>`).join(' ')}</p>`
+    : '';
+  panel.innerHTML = `<p class="sh-text">${escapeHtml(content.sentence)}</p>${fields}`
+    + `<div id="search-hint-list" role="listbox" aria-label="${escapeHtml(searchHintWords('Search examples'))}">${options}</div>`
+    + `${content.more ? `<p class="sh-text">${escapeHtml(content.more)}</p>` : ''}<p class="sh-foot">${escapeHtml(searchHintWords(SEARCH_HINT_FOOT))}</p>`;
+  paintSearchHintActive();
+}
+
+function setSearchHintOpen(open: boolean): void {
+  const input = searchHintInput();
+  const panel: any = document.getElementById('search-hint');
+  if (!input || !panel) return;
+  if (open) {
+    if (searchHintState.open) { sizeSearchPanel(panel); return; }
+    searchHintState.open = true;
+    searchHintState.active = -1;
+    renderSearchHint();
+    panel.hidden = false;
+    panel.classList.add('is-open');
+    sizeSearchPanel(panel);
+    input.setAttribute('aria-controls', 'search-hint-list');
+    input.setAttribute('aria-expanded', 'true');
+    input.removeAttribute('aria-activedescendant');
+    return;
+  }
+  if (!searchHintState.open) return;
+  searchHintState.open = false;
+  searchHintState.active = -1;
+  panel.hidden = true;
+  panel.classList.remove('is-open');
+  input.setAttribute('aria-expanded', 'false');
+  input.setAttribute('aria-controls', document.getElementById('search-suggest') ? 'search-suggest' : 'search-hint-list');
+  input.removeAttribute('aria-activedescendant');
+}
+
+/** Opens or closes the panel for the state of the field now. */
+function syncSearchHint(): void {
+  const input = searchHintInput();
+  if (!input) return;
+  setSearchHintOpen(hintShown(String(input.value), searchHintState.catalog, document.activeElement === input && !input.disabled));
+}
+
+// after the other listeners of the same event: the hub's and Stocks' suggestions close themselves (aria-expanded false) on focus and input
+function scheduleSearchHint(): void {
+  window.clearTimeout(searchHintState.timer);
+  searchHintState.timer = window.setTimeout(syncSearchHint, 0);
+}
+
+/** An example goes into the field and runs like typed text; the last row opens the Guide. */
+function chooseSearchHint(index: number): void {
+  const input = searchHintInput();
+  const content = searchHintContent();
+  if (!input || index < 0 || index > content.examples.length) return;
+  setSearchHintOpen(false);
+  if (index === content.examples.length) { openSearchGuide(); return; }
+  input.value = content.examples[index].q;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.focus();
+}
+
+/** A dialog or modal is open: `/` then stays with it. */
+function searchHintDialogOpen(): boolean {
+  const dialogs: any[] = Array.prototype.slice.call(document.querySelectorAll('[role="dialog"], [aria-modal="true"], dialog[open]'));
+  return dialogs.some(dialog => !dialog.hidden && !dialog.closest('[hidden]') && dialog.getClientRects().length > 0);
+}
+
+function setupSearchHint(): void {
+  const input = searchHintInput();
+  const panel: any = document.getElementById('search-hint');
+  if (!input || !panel) return;
+  input.setAttribute('role', 'combobox');
+  input.setAttribute('aria-autocomplete', 'list');
+  input.setAttribute('aria-expanded', 'false');
+  input.setAttribute('aria-controls', document.getElementById('search-suggest') ? 'search-suggest' : 'search-hint-list');
+  input.removeAttribute('title');
+  const help = document.getElementById('search-help');
+  if (help) help.textContent = searchHelpText();
+  input.addEventListener('focus', scheduleSearchHint);
+  input.addEventListener('click', scheduleSearchHint);
+  input.addEventListener('input', scheduleSearchHint);
+  input.addEventListener('blur', () => setSearchHintOpen(false));
+  input.addEventListener('keydown', (event: any) => {
+    if (!searchHintState.open) {
+      // the description promises it: the down arrow on the empty field opens the examples with the first one active
+      if (event.key === 'ArrowDown' && hintShown(String(input.value), searchHintState.catalog, true) && !input.disabled) {
+        event.preventDefault();
+        setSearchHintOpen(true);
+        searchHintState.active = 0;
+        paintSearchHintActive();
+      }
+      return;
+    }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+      event.preventDefault();
+      searchHintState.active = hintMove(searchHintState.active, searchHintCount(), event.key);
+      paintSearchHintActive();
+    } else if (event.key === 'Enter' && searchHintState.active >= 0) {
+      event.preventDefault();
+      chooseSearchHint(searchHintState.active);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      setSearchHintOpen(false);
+    } else if (event.key === 'Tab') setSearchHintOpen(false);
+  });
+  panel.addEventListener('mousedown', (event: any) => event.preventDefault()); // the focus stays in the field
+  panel.addEventListener('pointermove', (event: any) => {
+    const row = event.target && event.target.closest ? event.target.closest('[data-sh]') : null;
+    if (row && Number(row.getAttribute('data-sh')) !== searchHintState.active) { searchHintState.active = Number(row.getAttribute('data-sh')); paintSearchHintActive(); }
+  });
+  panel.addEventListener('click', (event: any) => {
+    const row = event.target && event.target.closest ? event.target.closest('[data-sh]') : null;
+    if (row) chooseSearchHint(Number(row.getAttribute('data-sh')));
+  });
+  window.addEventListener('resize', () => { if (searchHintState.open) sizeSearchPanel(panel); });
+  // `/` anywhere outside a field or an open dialog jumps to the search (inside a column filter it stays a character: /regex/)
+  document.addEventListener('keydown', (event: any) => {
+    if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
+    const target: any = event.target;
+    const tag = target && target.tagName ? String(target.tagName).toLowerCase() : '';
+    if (tag === 'input' || tag === 'textarea' || tag === 'select' || (target && target.isContentEditable)) return;
+    if (input.disabled || searchHintDialogOpen()) return;
+    event.preventDefault();
+    input.focus();
+    scheduleSearchHint();
+  });
+}
+
+// ---- ui-std search hint, the app part of a brand (ui-std/search-hint-brand.tsx): what this page searches, examples from its own funds ----
+
+const SEARCH_THINGS = 'ETFs';
+
+// ---- search hint brand: pure (ui-std/search-hint.test.ts cuts this part out and runs it) ----
+
+/**
+ * Examples that find something in this brand, from its first fund: the ticker, the longest word of the name, the category, the CUSIP
+ * (else the ISIN, else no row). Lower case like the search index; a value missing from the fund's searchIndex is dropped, and with more
+ * than one fund so is a value every fund has (it would find all rows)
+ */
+function brandSearchExamples(funds: any[]): SearchExample[] {
+  const list: any[] = (funds || []).filter(fund => fund && String(fund.ticker || '').trim());
+  if (!list.length) return [];
+  const fund = list[0];
+  const low = (value: any) => String(value == null ? '' : value).trim().toLowerCase();
+  const inIndex = (row: any, q: string) => row.searchIndex == null || String(row.searchIndex).toLowerCase().indexOf(q) >= 0;
+  const everywhere = (q: string, own: (row: any) => string) => list.length > 1 && list.every(row => (row.searchIndex == null ? own(row) : String(row.searchIndex).toLowerCase()).indexOf(q) >= 0);
+  const out: SearchExample[] = [];
+  const add = (q: string, note: string, own: (row: any) => string) => {
+    if (q && inIndex(fund, q) && !everywhere(q, own)) out.push({ q, note });
+  };
+  add(low(fund.ticker), 'a ticker', row => low(row.ticker));
+  const words = low(fund.name).split(/[^a-z0-9]+/).filter(word => word.length >= 3 && !/^\d+$/.test(word));
+  const unique = words.filter(word => !everywhere(word, row => low(row.name)));
+  let longest = '';
+  unique.forEach(word => { if (word.length > longest.length) longest = word; });
+  add(longest, 'part of a fund name', row => low(row.name));
+  add(low(fund.category), 'a category', row => low(row.category));
+  if (low(fund.cusip)) add(low(fund.cusip), 'a CUSIP', row => low(row.cusip));
+  else if (low(fund.isin)) add(low(fund.isin), 'an ISIN', row => low(row.isin));
+  return out;
+}
+
+// ---- search hint brand: end of pure ----
+
+function searchHintContent(): SearchHintContent {
+  return {
+    sentence: 'Looks in the ticker, fund name, category, exchange, CUSIP and ISIN of a fund. The text is matched as one phrase',
+    examples: brandSearchExamples(state.funds),
+    fields: [],
+    more: 'On the Watchlist and a fund\'s tabs the search looks in the rows of that tab: holdings, CUSIPs, SEDOLs. Numbers and ranges: the filter row under the headers',
+  };
+}
+
+/** The Guide row of the hint: the 📖 Guide with `search` in its search box. */
+function openSearchGuide(): void {
+  setGuideOpen(true);
+  const input: any = document.getElementById('guide-search');
+  if (input) { input.value = 'search'; renderGuide(); }
+}
+
+setupSearchHint();
+// ---- ui-std search hint: end ----
 
 // keep init() the last statement: it reads top-level let/const bindings from all over this file, and started in the middle a reload
 // with a saved selection threw "Cannot access ... before initialization" (the catalog never loaded)
