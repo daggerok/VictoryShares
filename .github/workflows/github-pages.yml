@@ -19,10 +19,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    # A push/manual run deploys normally. A workflow_run deployment happens only when the data
-    # workflow succeeded, not after a failed refresh.
+  fresh:
+    # A push/manual run deploys normally. A workflow_run deployment happens only when the data workflow succeeded AND
+    # committed something: a run the slot guard skipped, or one with no data change, leaves main at the commit it started
+    # on, so there is nothing new to deploy. A failed look at main deploys (a redeploy is cheaper than a stale site)
     if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      deploy: ${{ steps.tip.outputs.deploy }}
+    steps:
+      - name: New commit since the data run started
+        id: tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != workflow_run ]; then echo "deploy=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha) || tip=""
+          if [ "$tip" = "$RUN_SHA" ]; then echo "the data run committed nothing (main is still $RUN_SHA): no redeploy"; echo "deploy=false" >> "$GITHUB_OUTPUT"
+          else echo "deploy=true" >> "$GITHUB_OUTPUT"; fi
+
+  deploy:
+    needs: fresh
+    if: needs.fresh.outputs.deploy == 'true'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
