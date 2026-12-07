@@ -171,15 +171,10 @@
 .ui-check:focus{outline:none}
 .ui-check:focus-visible{border-color:var(--ui-accent-ring);box-shadow:var(--ui-ring)}
 .ui-check:disabled{opacity:.55;cursor:not-allowed}
-.ui-chip.is-current .ui-check{border-color:#fff}
-.ui-chip.is-current .ui-check:checked{background-color:#fff;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%232563eb' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.5 6.2 2.4 2.4 4.6-5'/%3E%3C/svg%3E")}
 .dd-check{border-radius:var(--ui-r-tag)}
-/* a checkbox with a value inside one 38px control (Hide stale > 10 d) */
+/* a switch with a value inside one 38px control (Hide stale > 10 d; lit and focus rules in the switch block of switch.css) */
 .ui-btn.ui-group{justify-content:flex-start;cursor:pointer}
 .ui-btn.ui-group:focus-within{border-color:var(--ui-accent-ring);box-shadow:var(--ui-ring)}
-.ui-btn.ui-group:has(.ui-check:checked){background:var(--ui-accent-soft);border-color:var(--ui-accent-line);color:var(--ui-accent-text)}
-.ui-btn.ui-group:has(.ui-check:checked) .dd-label{color:var(--ui-accent-ring)}
-.ui-group .ui-check:focus-visible{box-shadow:none}
 .ui-bare{width:2.25rem;height:1.5rem;padding:0;border:0;border-bottom:1px solid var(--ui-line-2);border-radius:0;background:transparent;color:inherit;font:inherit;font-weight:600;text-align:center}
 .ui-bare:focus{outline:none;border-bottom-color:var(--ui-accent-ring)}
 
