@@ -47,7 +47,7 @@ jobs:
     if: needs.fresh.outputs.deploy == 'true'
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.retry.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout latest default branch
@@ -67,6 +67,17 @@ jobs:
         uses: actions/upload-pages-artifact@v5
         with:
           path: './dist'
+      # The run's artifact list lags behind the upload: deploy-pages reads it once, half a second later, and sometimes finds
+      # 0 artifacts ("Fetching artifact metadata failed", 5 deploys on 2026-12-07). It fails before it creates a deployment,
+      # so a second try a little later deploys the same artifact. A rerun of the job cannot: it uploads a second one
       - name: Deploy to GitHub Pages
         id: deployment
+        continue-on-error: true
+        uses: actions/deploy-pages@v5
+      - name: Wait for the artifact list to catch up
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 30
+      - name: Deploy to GitHub Pages (second try)
+        id: retry
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v5
