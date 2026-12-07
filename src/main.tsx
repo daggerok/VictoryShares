@@ -342,17 +342,99 @@ const COL_TYPE_CLASSES: Record<ColType, string> = {
 };
 
 const COL_TYPE_PLACEHOLDERS: Record<ColType, string> = {
-  string: 'text, !not, "a b"', number: '>10 <50, =22', percent: '>5 <20, 10..15', currency: '>1B, ..500M', date: '>2024-01, -30d..', datetime: '>2024-06-01T09:30', time: '>09:30 <16:00',
+  string: 'apple !pie', number: '>10 <50', percent: '>5 <20', currency: '>1B', date: '>2024-06', datetime: '>2024-06-01T09:30', time: '>09:30 <16:00',
 };
 
+/**
+ * The help of a filter (the title of its input and the Guide), one example a line with what it does after " - "
+ * (owner 2026-12-07: "each example we can put as a separate line in tooltip, so it will be clean that comma is not a
+ * divider for filter examples"): a comma appears only inside an example, where it is part of that one filter (OR)
+ */
 const COL_TYPE_HELP: Record<ColType, string> = {
-  string: 'Text filter: space = AND, comma = OR, !word = NOT, "two words" = phrase, =exact, ^starts, ends$, /regex/, ? = empty, !? = has a value.',
-  number: 'Number filter: >10 >=10 <50 <=50 =22 !=22, ranges 10..50 / ..50 / 10.., suffixes K M B T, space = AND, comma = OR, ! = NOT, ? = unavailable, !? = available.',
-  percent: 'Percentage filter: >5 <20, 10..15, =12.5 (rounds like the shown value), space = AND, comma = OR, ! = NOT, ? = unavailable, !? = available.',
-  currency: 'Money filter: >1B, ..500M, 10..20, suffixes K M B T, an optional $, space = AND, comma = OR, ! = NOT, ? = unavailable, !? = available.',
-  date: 'Date filter: >2024-06-01, 2024 (the whole year), 2024-06 (the whole month), 2024-01..2024-06, today, yesterday, -7d, +2w, -3m, -1y, space = AND, comma = OR, ! = NOT, ? = empty.',
-  datetime: 'Date and time filter: >2024-06-01T09:30, 2024-06-01 (the whole day), 2024-01..2024-06, today, -7d.., space = AND, comma = OR, ! = NOT, ? = empty.',
-  time: 'Time filter: >09:30, 09:30..16:00, =12:00 (the whole minute), space = AND, comma = OR, ! = NOT, ? = empty.',
+  string: [
+    'Text filter, one example a line:',
+    'apple pie - a space = AND: both words',
+    'apple,pear - a comma = OR: either word',
+    '!apple - without the word (NOT)',
+    '"apple pie" - the exact phrase',
+    '=apple - exactly this text',
+    '^app - starts with',
+    'pie$ - ends with',
+    '/^a.*e$/ - a regular expression',
+    '? - empty',
+    '!? - has a value',
+  ].join('\n'),
+  number: [
+    'Number filter, one example a line:',
+    '>10 - above 10 (also >= < <= =22 !=22)',
+    '10..50 - from 10 to 50',
+    '..50 - up to 50',
+    '10.. - from 10',
+    '>1.5K - suffixes K M B T',
+    '>10 <50 - a space = AND: above 10 and below 50',
+    '<10,>50 - a comma = OR: below 10 or above 50',
+    '!10..50 - NOT: outside 10 to 50',
+    '? - unavailable',
+    '!? - available',
+  ].join('\n'),
+  percent: [
+    'Percentage filter, one example a line:',
+    '>5 - above 5%',
+    '10..15 - from 10% to 15%',
+    '=12.5 - rounds like the shown value',
+    '>5 <20 - a space = AND: above 5% and below 20%',
+    '<0,>10 - a comma = OR: below 0% or above 10%',
+    '!10..15 - NOT: outside 10% to 15%',
+    '? - unavailable',
+    '!? - available',
+  ].join('\n'),
+  currency: [
+    'Money filter, one example a line:',
+    '>1B - above 1 billion (suffixes K M B T)',
+    '>$1B - the same: the $ is optional',
+    '..500M - up to 500 million',
+    '10..20 - from $10 to $20',
+    '>10 <50 - a space = AND: above $10 and below $50',
+    '<10,>50 - a comma = OR: below $10 or above $50',
+    '!10..20 - NOT: outside $10 to $20',
+    '? - unavailable',
+    '!? - available',
+  ].join('\n'),
+  date: [
+    'Date filter, one example a line:',
+    '>2024-06-01 - after the day',
+    '2024 - the whole year',
+    '2024-06 - the whole month',
+    '2024-01..2024-06 - from January to June 2024',
+    'today - also yesterday',
+    '-7d.. - the last 7 days (d w m y = days weeks months years; + ahead)',
+    '>2024-01 <2024-07 - a space = AND: both hold',
+    '2024-01,2024-03 - a comma = OR: January or March',
+    '!2024 - NOT: outside 2024',
+    '? - empty',
+  ].join('\n'),
+  datetime: [
+    'Date and time filter, one example a line:',
+    '>2024-06-01T09:30 - after that minute',
+    '2024-06-01 - the whole day',
+    '2024-01..2024-06 - from January to June 2024',
+    'today - the whole day of today',
+    '-7d.. - the last 7 days',
+    '>2024-06-01T09:30 <2024-06-01T16:00 - a space = AND: both hold',
+    '2024-06-01,2024-06-03 - a comma = OR: either day',
+    '!today - NOT: any day but today',
+    '? - empty',
+  ].join('\n'),
+  time: [
+    'Time filter, one example a line:',
+    '>09:30 - after 09:30',
+    '09:30..16:00 - from 09:30 to 16:00',
+    '=12:00 - the whole minute',
+    '>09:30 <16:00 - a space = AND: both hold',
+    '<09:30,>16:00 - a comma = OR: before 09:30 or after 16:00',
+    '!12:00 - NOT: any minute but 12:00',
+    '? - empty',
+  ].join('\n'),
 };
 
 const FILTER_DAY_MS = 86400000;
@@ -828,7 +910,7 @@ function filterRowHtml(scope: string, info: { columns: FilterColumn[]; types: Co
     const active = expression.trim() !== '';
     const compiled = active ? compileFilter(expression, info.types[i]) : null;
     const error = compiled && !compiled.ok ? compiled.error : '';
-    const help = `${error ? 'Cannot apply this filter: ' + error + '. ' : ''}${COL_TYPE_HELP[info.types[i]]}`;
+    const help = `${error ? 'Cannot apply this filter: ' + error + '.\n' : ''}${COL_TYPE_HELP[info.types[i]]}`;
     return `<th class="filter-cell${col.extraClass ? ' ' + col.extraClass : ''}"><div class="filter-wrap"><input type="text" data-filter-col="${escapeHtml(col.key)}" data-filter-scope="${escapeHtml(scope)}" value="${escapeHtml(expression)}" placeholder="${escapeHtml(COL_TYPE_PLACEHOLDERS[info.types[i]])}" spellcheck="false" autocomplete="off" aria-label="Filter ${escapeHtml(col.label)}" title="${escapeHtml(help)}" class="filter-input${active ? ' is-active' : ''}${error ? ' is-invalid' : ''}" />${active ? `<button type="button" data-clear-filter="${escapeHtml(col.key)}" data-filter-scope="${escapeHtml(scope)}" class="filter-clear" title="Clear this filter" aria-label="Clear the ${escapeHtml(col.label)} filter">✕</button>` : ''}</div></th>`;
   }).join('')}</tr>`;
 }
@@ -4925,7 +5007,7 @@ function guideCommonTopics(): Record<string, GuideTopic> {
       title: 'Column filters and types',
       body: [
         'The row of inputs under the headers filters each column. Filters of different columns add up (AND), the search applies on top, and Copy Tickers and the exports take the filtered rows. Filters: on or off shows or hides that row, Clear filters empties it.',
-        'Inside one filter a space means AND, a comma OR, a leading ! NOT, ? an empty value and !? a value that is there. Numbers take >10, 10..50 and K M B T suffixes (>1B), text takes =exact, ^starts, ends$ and /regex/, dates take 2024, 2024-06, today and -7d. The grammar of every type is in the reference below.',
+        'Inside one filter a space means AND (>10 <50: both hold) and a comma means OR (<10,>50: either holds), so a comma inside a filter is part of it. A leading ! means NOT, ? an empty value and !? a value that is there. Every type lists its examples one a line in the reference below and in the tooltip of its filter.',
         'The badge next to a header is the column type: ABC text, 123 number, % percentage, $ money, D date, DT date and time, T time. It is detected from the cells; a click cycles it, Shift+click goes back to the detected one. Filters and types are remembered in this browser.',
       ],
     },
