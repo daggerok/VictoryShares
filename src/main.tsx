@@ -2459,9 +2459,30 @@ function renderTabs(): void {
   }
 }
 
+// ---- ui-std switch: start (ui-std switch-block.tsx, ported by switch.ts) ----
+// Pattern switch-toggle (.claude/docs/patterns/switch-toggle): the All pill holds a switch (input role="switch" class="ui-switch").
+// Some but not all selected -> mixed: the native indeterminate property puts the knob in the middle; a click turns it on (selects all).
+// role="switch" has no mixed value, so the accessible name carries the count. allSwitchLabel is replaced by an app with its own words (Stocks)
+type AllState = 'on' | 'mixed' | 'off';
+/** The state of a "select all" switch from the number of selected items out of total. */
+function allState(selected: number, total: number): AllState {
+  if (total <= 0 || selected <= 0) return 'off';
+  return selected >= total ? 'on' : 'mixed';
+}
+let allSwitchLabel: (label: string, selected: number, total: number) => string = (label, selected, total) => `${label}, ${selected} of ${total} selected`;
+/** After the pills are drawn: mixed state and accessible name of #select-all-toggle in container (nothing when it has none). */
+function syncAllSwitch(container: any, selected: number, total: number): void {
+  const input = container.querySelector('#select-all-toggle');
+  if (!input) return;
+  const button = container.querySelector('button[data-tab="All"]');
+  const label = String(button ? button.textContent : '').replace(/\s*\(\d[\d,.]*\)\s*$/, '').replace(/\s+/g, ' ').trim();
+  input.indeterminate = allState(selected, total) === 'mixed';
+  input.setAttribute('aria-label', allSwitchLabel(label, selected, total));
+}
+// ---- ui-std switch: end ----
 function renderTabButtons(container: any, tabs: TabInfo[], minTabs = 1): void {
   container.classList.toggle('hidden', tabs.length <= minTabs);
-  // All ETFs pill checkbox: checked iff EVERY non-blacklisted catalog ETF is
+  // All ETFs pill switch: on iff EVERY non-blacklisted catalog ETF is
   // selected (.every over the whole catalog, never a size comparison).
   const catalogFunds = state.funds.filter(fund => !state.blacklist.has(fund.ticker));
   const allSelected = catalogFunds.length > 0 && catalogFunds.every(fund => state.selected.has(fund.ticker));
@@ -2473,7 +2494,7 @@ function renderTabButtons(container: any, tabs: TabInfo[], minTabs = 1): void {
     if (tab.id === 'All') {
       return `
         <div class="ui-chip ${isActive ? activeClasses : inactiveClasses}">
-          <input type="checkbox" id="select-all-toggle" ${allSelected ? 'checked' : ''} class="ui-check" title="Select / Deselect all ETFs" />
+          <input type="checkbox" role="switch" id="select-all-toggle" ${allSelected ? 'checked' : ''} class="ui-switch" title="Select / Deselect all ETFs" />
           <button data-tab="All" class="font-medium hover:underline focus:outline-hidden">
             ${escapeHtml(tab.label)} (${tab.count})
           </button>
@@ -2488,6 +2509,7 @@ function renderTabButtons(container: any, tabs: TabInfo[], minTabs = 1): void {
       </button>
     `;
   }).join('');
+  syncAllSwitch(container, catalogFunds.filter(fund => state.selected.has(fund.ticker)).length, catalogFunds.length);
 
   container.querySelectorAll('button[data-tab]').forEach((button: any) => {
     button.addEventListener('click', () => {

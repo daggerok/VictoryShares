@@ -544,3 +544,23 @@ textarea.ui-input{height:auto;padding:.5rem .75rem;line-height:1.4}
 .dark .sh-note.sh-left,.dark .sh-field{color:var(--ui-text-2,#e2e8f0)}
 @media (pointer:coarse){.sh-opt{min-height:44px}.sh-foot{display:none}}
 /* ---- ui-std search hint: end ---- */
+
+/* ui-std switch: start (pattern switch-toggle; ui-std switch.css, ported by switch.ts; owner 2026-12-05: the gex chip switches are the wanted look) */
+/* On/off control drawn in currentColor: white on the blue current pill, grey on an idle one, blue in a lit control group. 28 x 16 track, 10px knob */
+:root{--ui-switch-h:1rem;--ui-switch-w:1.75rem}
+.ui-switch{appearance:none;-webkit-appearance:none;position:relative;flex:none;box-sizing:border-box;width:var(--ui-switch-w);height:var(--ui-switch-h);margin:0;padding:0;border:1.5px solid currentColor;border-radius:9999px;background:transparent;color:inherit;cursor:pointer;transition:background-color .15s}
+.ui-switch::before{content:"";position:absolute;top:50%;left:1.5px;width:.625rem;height:.625rem;border-radius:9999px;background:currentColor;transform:translateY(-50%);transition:transform .15s}
+.ui-switch::after{content:"";position:absolute;inset:-7px -4px}
+.ui-switch:checked{background:color-mix(in srgb,currentColor 30%,transparent)}
+.ui-switch:checked::before{transform:translate(.75rem,-50%)}
+.ui-switch:indeterminate{background:color-mix(in srgb,currentColor 15%,transparent)}
+.ui-switch:indeterminate::before{transform:translate(.375rem,-50%)}
+.ui-switch:focus{outline:none}
+.ui-switch:focus-visible{box-shadow:var(--ui-ring,0 0 0 3px rgba(59,130,246,.35))}
+.ui-switch:disabled{opacity:.5;cursor:not-allowed}
+.ui-btn.ui-group:has(.ui-switch:checked){background:var(--ui-accent-soft);border-color:var(--ui-accent-line);color:var(--ui-accent-text)}
+.ui-btn.ui-group:has(.ui-switch:checked) .dd-label{color:var(--ui-accent-ring)}
+.ui-group .ui-switch:focus-visible{box-shadow:none}
+.ui-chip:has(>.ui-switch:first-child){padding-left:.4375rem}
+@media (prefers-reduced-motion:reduce){.ui-switch,.ui-switch::before{transition:none}}
+/* ui-std switch: end */
