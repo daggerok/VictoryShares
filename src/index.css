@@ -510,7 +510,7 @@ textarea.ui-input{height:auto;padding:.5rem .75rem;line-height:1.4}
 .guide-topic p{margin:.3rem 0;color:var(--ui-text-2)}
 .guide-item{padding:.5rem 0;border-top:1px solid var(--ui-line-soft)}
 .guide-name{display:flex;align-items:center;gap:.5rem;font-weight:600;color:var(--ui-text)}
-.guide-item p{margin:.2rem 0 0;color:var(--ui-muted)}
+.guide-item p{margin:.2rem 0 0;color:var(--ui-muted);white-space:pre-line}
 .guide-badge{cursor:default;opacity:1}
 /* ui-std guide: end */
 
