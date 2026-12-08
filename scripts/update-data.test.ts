@@ -9,7 +9,7 @@ import {
   nportHoldingsSheet, nportIsFresh, nportTickers, pageBasenames, paceRequest, parseAumRange, parseCatalog, parseDistributionPayload,
   holdingTicker, parseHistoryRange, parseHoldings, parseIssuerClientConfig, parseNportFiling, parsePremiumDiscount, parseRange, parseSecCompanyNames, parseSecFundTickers,
   parseYahooChart, performanceDateIso, readConfig, resolveControls, returnsFromCatalog, rotateSelection, runUpdate, runtimeControls,
-  priceRangeStart, useApiRoot, yahooChartUrl, yieldBasisOf,
+  priceRangeStart, candlePeriodStart, candlePeriodShift, useApiRoot, yahooChartUrl, yieldBasisOf,
 } from './update-data';
 
 // ---------------------------------------------------------------------------
@@ -478,6 +478,22 @@ describe('pipeline', () => {
       low: [...['1W', '1M', '1Q', '6M', '1Y', '2Y'].map((window) => Math.round((27.99 - 0.01 * daysBack(window)) * 100) / 100), null, null, null],
       high: [27.99, 27.99, 27.99, 27.99, 27.99, 27.99, null, null, null],
     });
+    // candles.json from the same chart request: the same 800 bars; every candle is counted from the last bar by the calendar (D the last three days, W starting on Mondays, M, Q, Y on first days) and the rising 0.01 a day gives low = the close of the first covered day, high = close = the close of the last covered day; ath = the highest close before the previous and before the current month = the close of the day before that month starts
+    const candles = JSON.parse(readFileSync(join(dir, 'candles.json'), 'utf8'));
+    expect([candles.timeframes, candles.counts, Object.keys(candles.candles)]).toEqual([['D', 'W', 'M', 'Q', 'Y'], { symbols: 2 }, ['AAA', 'BBB']]);
+    const dayAt = (date: string, shift: number): string => new Date(Date.parse(`${date}T00:00:00Z`) + shift * 86400000).toISOString().slice(0, 10);
+    const closeOn = (date: string): number => Math.round((27.99 - 0.01 * Math.round((Date.parse(`${lastDay}T00:00:00Z`) - Date.parse(`${date}T00:00:00Z`)) / 86400000)) * 100) / 100;
+    const sinceDay = dayAt(lastDay, -799);
+    const candleOf = (timeframe: string, start: string): unknown[] => {
+      const end = timeframe === 'D' ? start : dayAt(timeframe === 'W' ? start : candlePeriodShift(timeframe, start, 1), timeframe === 'W' ? 6 : -1);
+      const last = end > lastDay ? lastDay : end;
+      return [start, closeOn(start < sinceDay ? sinceDay : start), closeOn(last), closeOn(last)];
+    };
+    const periodsOf = (timeframe: string): unknown[] => [-2, -1, 0].map((back) => candleOf(timeframe, timeframe === 'D' ? dayAt(lastDay, back) : back === 0 ? candlePeriodStart(timeframe, lastDay) : timeframe === 'W' ? dayAt(candlePeriodStart('W', lastDay), 7 * back) : candlePeriodShift(timeframe, candlePeriodStart(timeframe, lastDay), back)));
+    const monthStart = candlePeriodStart('M', lastDay);
+    const athBefore = (start: string): unknown[] => [closeOn(dayAt(start, -1)), dayAt(start, -1)];
+    expect(candles.candles.AAA).toEqual({ asOf: lastDay, close: 27.99, since: sinceDay, D: periodsOf('D'), W: periodsOf('W'), M: periodsOf('M'), Q: periodsOf('Q'), Y: periodsOf('Y'), ath: [athBefore(candlePeriodShift('M', monthStart, -1)), athBefore(monthStart)] });
+    expect(candles.candles.AAA.W.map((candle: unknown[]) => new Date(`${candle[0]}T00:00:00Z`).getUTCDay())).toEqual([1, 1, 1]);
     const meta = metaOf(dir, 'AAA');
     expect(meta.expenseRatio).toMatchObject({ value: 0.39, net: 0.39, gross: 0.44 });
     expect(meta.history.totalRows).toBe(800);
@@ -539,6 +555,7 @@ describe('pipeline', () => {
     await runUpdate(controlsFor());
     const before = readTree(dir);
     const rangesBefore = JSON.parse(readFileSync(join(dir, "ranges.json"), "utf8")).ranges.AAA;
+    const candlesBefore = JSON.parse(readFileSync(join(dir, "candles.json"), "utf8")).candles.AAA;
     const rowsBefore = indexOf(dir).funds;
     world.navOf = { AAA: '30.00', BBB: '31.00' };
     world.failYahoo.add('AAA');
@@ -547,6 +564,7 @@ describe('pipeline', () => {
     for (const path of Object.keys(before)) if (path.includes('/AAA/')) expect(after[path]).toBe(before[path]);
     expect(rowOf(dir, 'AAA')).toEqual(rowsBefore.find((row: { ticker: string }) => row.ticker === 'AAA'));
     expect(JSON.parse(readFileSync(join(dir, "ranges.json"), "utf8")).ranges.AAA).toEqual(rangesBefore);
+    expect(JSON.parse(readFileSync(join(dir, "candles.json"), "utf8")).candles.AAA).toEqual(candlesBefore);
     expect(rowOf(dir, 'BBB').navValue).toBe(31);
   });
 });
