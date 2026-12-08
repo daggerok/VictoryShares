@@ -1,5 +1,5 @@
 {
- "generatedAt": "2026-12-08T03:05:41Z",
+ "generatedAt": "2026-12-08T04:26:26Z",
  "source": {
   "provider": "VictoryShares ETFs (Victory Capital Management)",
   "market": "us",
@@ -216,11 +216,11 @@
     "range52wAsOf": "2026-12-07",
     "range52wSince": null,
     "range52wBasis": "Market Price",
-    "pctFrom52wHigh": -1.51,
+    "pctFrom52wHigh": -1.52,
     "athPrice": 78.891,
     "athDate": "2026-11-04",
     "athBasis": "daily closes since 2014-07-02",
-    "pctFromAth": -1.51,
+    "pctFromAth": -1.52,
     "volatility1y": 11.27,
     "sigmaFromMean60d": 0.92,
     "high60d": 78.891,
