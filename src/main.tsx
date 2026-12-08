@@ -2526,6 +2526,8 @@ function applyRestoredTab(): void {
   syncSearchInput();
 }
 
+/** The markup each tabs bar was last drawn with and the first element it made: renderTabButtons skips a bar whose markup did not change. */
+const drawnTabs = new WeakMap<any, { html: string; first: any }>();
 function renderTabs(): void {
   renderTabButtons(el.tabsBar, getTabs(), 0);
   ensureCategoriesMenu();
@@ -2568,7 +2570,7 @@ function renderTabButtons(container: any, tabs: TabInfo[], minTabs = 1): void {
   // selected (.every over the whole catalog, never a size comparison).
   const catalogFunds = state.funds.filter(fund => !state.blacklist.has(fund.ticker));
   const allSelected = catalogFunds.length > 0 && catalogFunds.every(fund => state.selected.has(fund.ticker));
-  container.innerHTML = tabs.map(tab => {
+  const html = tabs.map(tab => {
     // The All ETFs pill is lit only while no asset class narrows the table
     const isActive = tab.id === state.activeTab && (tab.id !== 'All' || !categoryFilterActive());
     const activeClasses = 'is-current';
@@ -2591,7 +2593,19 @@ function renderTabButtons(container: any, tabs: TabInfo[], minTabs = 1): void {
       </button>
     `;
   }).join('');
+  // The holdings loader calls renderTabs() once per selected fund whose data arrives (330 times in 1.5 s after a select-all on First-Trust):
+  // a pill replaced between mouse down and up lost the click, so an unchanged bar keeps its nodes. A changed markup or content written by
+  // someone else (the first element is not the one drawn) redraws it
+  const drawn = drawnTabs.get(container);
+  const redraw = !drawn || drawn.html !== html || drawn.first !== container.firstElementChild;
+  if (redraw) {
+    container.innerHTML = html;
+    drawnTabs.set(container, { html, first: container.firstElementChild });
+  }
+  const allToggle = container.querySelector('#select-all-toggle');
+  if (allToggle) allToggle.checked = allSelected;
   syncAllSwitch(container, catalogFunds.filter(fund => state.selected.has(fund.ticker)).length, catalogFunds.length);
+  if (!redraw) return;
 
   container.querySelectorAll('button[data-tab]').forEach((button: any) => {
     button.addEventListener('click', () => {
