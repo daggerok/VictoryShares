@@ -312,17 +312,19 @@ let sheetGeneration = 0;
  *
  * Filter expressions (one input under every column header):
  *   - the same grammar in every mode: space = AND, comma = OR, a leading ! = NOT,
+ *     the words and, && = AND and or, || = OR between conditions (owner 2026-12-08; "or" in quotes is the word),
  *     ? = the value is empty or unavailable, !? = it has a value
  *   - text: word (contains), "two words", =exact, ^starts, ends$, /regex/
  *   - number, percentage, money: ranges 10..50 / ..50 / 10.. (both ends included; the short form of
  *     >=10 <=50), an end left out with > before the start or < before the end: >10..50, 10..<50,
- *     >10..<50 (= >10 <50), ..<50 (owner 2026-12-08); >10 >=10 <50 <=50 =22 !=22,
+ *     >10..<50 (= >10 <50), ..<50 (owner 2026-12-08); a trailing + or - is an open range with its end
+ *     included: 10+ = 10.., 50- = ..50, so 10+ 50- = 10..50 (owner 2026-12-08); >10 >=10 <50 <=50 =22 !=22,
  *     K M B T suffixes (>10B), an optional $ or %
  *   - date, date and time: the same operators and ranges over dates written as 2024,
  *     2024-06, 2024-06-15 or 2024-06-15T14:30; a partial date is the whole period
  *     (=2024 is the whole year), keywords today, yesterday, tomorrow, now and relative
  *     offsets -7d, +2w, -3m, -1y
- *   - time: >09:30, 09:30..16:00, =12:00 (ranges of dates and times take > and < the same way)
+ *   - time: >09:30, 09:30..16:00, =12:00 (ranges of dates and times take > and <, + and - the same way)
  *   Values that are unavailable match only ? and negated conditions.
  */
 type ColType = 'string' | 'number' | 'percent' | 'currency' | 'date' | 'datetime' | 'time';
@@ -357,6 +359,9 @@ const COL_TYPE_HELP: Record<ColType, string> = {
     'Text filter, one example a line:',
     'apple pie - a space = AND: both words',
     'apple,pear - a comma = OR: either word',
+    'apple and pie - and or && = a space (AND)',
+    'apple or pear - or or || = a comma (OR)',
+    '"or" - the word or itself (quoted)',
     '!apple - without the word (NOT)',
     '"apple pie" - the exact phrase',
     '=apple - exactly this text',
@@ -371,6 +376,9 @@ const COL_TYPE_HELP: Record<ColType, string> = {
     '10..50 - from 10 to 50 (10 and 50 included)',
     '..50 - up to 50 (50 included)',
     '10.. - from 10 (10 included)',
+    '10+ - 10 and above (same as 10..)',
+    '50- - 50 and below (same as ..50)',
+    '10+ 50- - a space = AND: same as 10..50',
     '>10..50 - above 10 up to 50 (10 left out)',
     '10..<50 - from 10 below 50 (50 left out)',
     '..<50 - below 50',
@@ -378,6 +386,8 @@ const COL_TYPE_HELP: Record<ColType, string> = {
     '>1.5K - suffixes K M B T',
     '>10 <50 - a space = AND: above 10 and below 50 (10 and 50 excluded)',
     '<10,>50 - a comma = OR: below 10 or above 50',
+    '>10 and <50 - and or && = a space (AND)',
+    '<10 or >50 - or or || = a comma (OR)',
     '!10..50 - NOT: outside 10 to 50',
     '? - unavailable',
     '!? - available',
@@ -386,6 +396,8 @@ const COL_TYPE_HELP: Record<ColType, string> = {
     'Percentage filter, one example a line:',
     '10..15 - from 10% to 15% (10% and 15% included)',
     '>10..15 - above 10% up to 15% (10% left out)',
+    '5+ - 5% and above (5% included)',
+    '0- - 0% and below (0% included)',
     '..<0 - below 0%',
     '>5 - above 5%',
     '=12.5 - rounds like the shown value',
@@ -400,6 +412,8 @@ const COL_TYPE_HELP: Record<ColType, string> = {
     '10..20 - from $10 to $20 ($10 and $20 included)',
     '>10..<20 - above $10 and below $20 (both left out)',
     '..500M - up to 500 million (500 million included)',
+    '1B+ - 1 billion and above (1 billion included)',
+    '500M- - 500 million and below (same as ..500M)',
     '>1B - above 1 billion (suffixes K M B T)',
     '>$1B - the same: the $ is optional',
     '>10 <50 - a space = AND: above $10 and below $50 ($10 and $50 excluded)',
@@ -415,6 +429,8 @@ const COL_TYPE_HELP: Record<ColType, string> = {
     '2024-06 - the whole month',
     '2024-01..2024-06 - from January to June 2024',
     '2024-01..<2024-06 - from January until June 2024 (June left out)',
+    '2024-06+ - from June 2024 on (June included)',
+    '2024- - up to the end of 2024',
     'today - also yesterday',
     '-7d.. - the last 7 days (d w m y = days weeks months years; + ahead)',
     '>2024-01 <2024-07 - a space = AND: both hold',
@@ -427,6 +443,7 @@ const COL_TYPE_HELP: Record<ColType, string> = {
     '>2024-06-01T09:30 - after that minute',
     '2024-06-01 - the whole day',
     '2024-01..2024-06 - from January to June 2024',
+    '2024-06-01+ - from that day on (the day included)',
     'today - the whole day of today',
     '-7d.. - the last 7 days',
     '>2024-06-01T09:30 <2024-06-01T16:00 - a space = AND: both hold',
@@ -438,6 +455,8 @@ const COL_TYPE_HELP: Record<ColType, string> = {
     'Time filter, one example a line:',
     '09:30..16:00 - from 09:30 to 16:00 (both minutes included)',
     '09:30..<16:00 - from 09:30 until 16:00 (16:00 left out)',
+    '16:00+ - from 16:00 on (16:00 included)',
+    '09:30- - up to 09:30 (09:30 included)',
     '>09:30 - after 09:30',
     '=12:00 - the whole minute',
     '>09:30 <16:00 - a space = AND: both hold',
@@ -627,6 +646,9 @@ function tokenizeFilter(input: string): FilterToken[][] {
     if (!quoted && !regex) {
       while (i < length && input[i] !== ' ' && input[i] !== '\t' && input[i] !== ',') { text += input[i]; i += 1; }
     }
+    const word = !neg && prefix === '' && !quoted && !regex ? text.toLowerCase() : '';
+    if (word === 'and' || word === '&&') continue;
+    if (word === 'or' || word === '||') { groups.push([]); continue; }
     const token = { op: prefix, text, neg, quoted, regex, flags };
     if (token.text !== '' || token.op !== '' || token.neg || token.quoted || token.regex) groups[groups.length - 1].push(token);
   }
@@ -713,6 +735,14 @@ function compileCondition(token: FilterToken, type: ColType, now: number): Condi
   }
   const temporal = type === 'date' || type === 'datetime' || type === 'time';
   const literal = (value: string): Interval | null => (temporal ? temporalInterval(value, type, now) : numericInterval(value));
+  // a trailing + or - is an open range with its end included (owner 2026-12-08: "for 10.. should be 10+ and for <10
+  // should be 10-", then 10- = ..10 so + and - differ only in direction): 10+ = 10.., 10- = ..10; with .. it is a range end
+  const open = token.op === '' && !text.includes('..') ? /^(.+?)([+-])$/.exec(text) : null;
+  if (open) {
+    const end = literal(open[1]);
+    if (!end) return `cannot read "${open[1]}" as ${COL_TYPE_NAMES[type]}`;
+    return { kind: 'cmp', op: 'range', a: open[2] === '+' ? end : null, b: open[2] === '-' ? end : null, aOpen: false, bOpen: false, temporal, neg: token.neg };
+  }
   // a range: both ends included, > before the start or < before the end leaves that end out (owner 2026-12-08:
   // ">5..9 ... more than 5 to 9 including or ..<6 ... until 6"); >= and <= are the included ends written out
   const range = token.op === '' || token.op === '>' || token.op === '>=' ? /^(.*?)\.\.(.*)$/.exec(text) : null;
