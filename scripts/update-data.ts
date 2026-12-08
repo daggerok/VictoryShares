@@ -1304,13 +1304,14 @@ export async function runUpdate(controls: Record<string, string>, options: { dea
   // A closed fund keeps its published row plus status 'closed', closedDate and closedSource.
   // the 52-week range of every row from its published history pages (shared range-52w block); the swing metrics from
   // the Yahoo daily closes of the funds this run updated, the others keep their published ones (shared swing block);
-  // the dividend and the benchmark metrics and the price ranges of ranges.json read the Yahoo daily chart of the swing request
-  // (shared dividends, benchmark and price-ranges blocks, no extra request per fund); the SPY and QQQ charts are read once per run before any fund chart.
+  // the dividend and the benchmark metrics, the price ranges of ranges.json and the candles of candles.json read the Yahoo daily chart of the swing request
+  // (shared dividends, benchmark, price-ranges and candles blocks, no extra request per fund); the SPY and QQQ charts are read once per run before any fund chart.
   const freshTickers = Array.from(outcomes.entries()).filter(([, outcome]) => outcome.ok).map(([ticker]) => ticker);
   const previousRows = Array.from(previous.values());
   const chartFetch = (url: string, ticker: string) => getText(url, `[ swing    ] ${ticker} Yahoo chart`, yahooHeaders(), config);
   const benchmarks = config.skipYahoo ? {} : await benchmarkLoad(chartFetch, (ticker, error) => outputNote(`[ bench    ] ${ticker}: ${errorText(error)}; published ${ticker} benchmark metrics kept`));
-  const rangeRows = priceRangesTap(chartFetch);
+  const candleRows = candlesTap(chartFetch);
+  const rangeRows = priceRangesTap(candleRows.fetchChart);
   const dividendCharts = dividendsTap(rangeRows.fetchChart);
   const benchRows = benchmarkTap(dividendCharts.fetchChart, benchmarks);
   const indexFunds = await withBenchmark(apiRoot, await withDividends(apiRoot, await withSwing(apiRoot, await withRange52w(apiRoot, markClosedFunds(indexRows, CLOSED_FUNDS)), {
@@ -1340,6 +1341,7 @@ export async function runUpdate(controls: Record<string, string>, options: { dea
   };
   const indexChanged = await writeJsonIfChanged(indexUrl(), indexValue);
   await writePriceRanges(apiRoot, indexFunds, { rows: config.skipYahoo ? {} : rangeRows.seen, onError: (ticker, error) => outputNote(`[ ranges   ] ${ticker}: ${errorText(error)}; published price ranges kept`) });
+  await writeCandles(apiRoot, indexFunds, { rows: config.skipYahoo ? {} : candleRows.seen, onError: (ticker, error) => outputNote(`[ candles  ] ${ticker}: ${errorText(error)}; published candles kept`) });
   // Q28: a fund is announced on its first successful publish (a catalog-only row is not published), new catalog-only rows as pending
   const report = newFundsReport(Array.from(previous.values()), indexFunds);
   const newFundLines = newFundsLines(report);
@@ -3864,3 +3866,238 @@ export async function writePriceRanges(feedRoot: URL | string, funds: unknown[],
   return true;
 }
 // </price-ranges>
+
+// <candles> shared block of .claude/tools/etfs/etf-std/candles.block.ts, applied by apply-block.ts: never edit it in one repo
+// `api/<feed>/candles.json`: the last three candles of D W M Q Y by daily closes and the highest close before the previous
+// and before the current month per fund, read by the accounts app (workspace pattern .claude/docs/patterns/candles-feed,
+// plan .claude/docs/plans/swing-low-screener-84a94096.md section 0). The rules and the file text are those of the pattern;
+// etf-std/blocks.test.ts runs this block on the shared test vector of the pattern. Source: the split-adjusted `close` of
+// the Yahoo daily chart the brand already requests (swing request in Yahoo-mode brands, dividends request in history-mode
+// brands), read by a tap in front of the price ranges tap: no extra request. No top-level consts (the block sits after
+// `await main()`), no wall clock in any candle: everything is counted from the date of the last bar.
+
+/** One candle: [period start, lowest daily close, highest daily close, close of its last bar] */
+export type CandlesCandle = [string, number, number, number];
+
+/** One symbol of candles.json: the last bar, the first bar, three candles per timeframe (oldest first, null = no bars) and the ATH before the previous and the current month */
+export type CandlesEntry = { asOf: string; close: number; since: string; D: Array<CandlesCandle | null>; W: Array<CandlesCandle | null>; M: Array<CandlesCandle | null>; Q: Array<CandlesCandle | null>; Y: Array<CandlesCandle | null>; ath: Array<[number, string] | null> };
+
+/** Timeframe names in file order */
+export function candleTimeframes(): string[] {
+  return ['D', 'W', 'M', 'Q', 'Y'];
+}
+
+/** Start of the period that holds `date`: D the date, W its Monday, M the first of its month, Q of its quarter, Y January 1 */
+export function candlePeriodStart(timeframe: string, date: string): string {
+  if (timeframe === 'D') return date;
+  const y = Number(date.slice(0, 4)), m = Number(date.slice(5, 7)), d = Number(date.slice(8, 10));
+  if (timeframe === 'W') {
+    const at = Date.UTC(y, m - 1, d);
+    return new Date(at - ((new Date(at).getUTCDay() + 6) % 7) * 86400000).toISOString().slice(0, 10);
+  }
+  if (timeframe === 'M') return new Date(Date.UTC(y, m - 1, 1)).toISOString().slice(0, 10);
+  if (timeframe === 'Q') return new Date(Date.UTC(y, Math.floor((m - 1) / 3) * 3, 1)).toISOString().slice(0, 10);
+  if (timeframe === 'Y') return new Date(Date.UTC(y, 0, 1)).toISOString().slice(0, 10);
+  throw new Error(`unknown candle timeframe ${timeframe}`);
+}
+
+/** The period start `periods` periods after (negative: before) a period start: W 7 days a period, M Q Y 1, 3, 12 calendar months */
+export function candlePeriodShift(timeframe: string, start: string, periods: number): string {
+  const y = Number(start.slice(0, 4)), m = Number(start.slice(5, 7)), d = Number(start.slice(8, 10));
+  if (timeframe === 'W') return new Date(Date.UTC(y, m - 1, d) + periods * 7 * 86400000).toISOString().slice(0, 10);
+  const months: Record<string, number> = { M: 1, Q: 3, Y: 12 };
+  if (!(timeframe in months)) throw new Error(`no period shift for candle timeframe ${timeframe}`);
+  return new Date(Date.UTC(y, m - 1 + months[timeframe] * periods, 1)).toISOString().slice(0, 10);
+}
+
+function candlesRound(value: number): number {
+  return Math.round(value * 10000) / 10000;
+}
+
+/**
+ * The candles of one daily close series (any order; a repeated date keeps the last bar read, bars without an ISO date or
+ * a finite positive close are dropped). D: the last three bars; W M Q Y: the period of the last bar, the one before it and
+ * one more back, each holding every bar with start <= date < the next period start (null when it has none). ath: the
+ * highest close before the previous and before the current month (the earliest date of equal closes; null when no bar is
+ * that old). Null under 2 bars
+ */
+export function candlesOf(days: Array<{ date: string; close: number }>): CandlesEntry | null {
+  const byDate: Record<string, number> = {};
+  const list = Array.isArray(days) ? days : [];
+  for (let i = 0; i < list.length; i += 1) {
+    const day = list[i];
+    if (!day || typeof day.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day.date)) continue;
+    if (typeof day.close !== 'number' || !Number.isFinite(day.close) || day.close <= 0) continue;
+    byDate[day.date] = day.close;
+  }
+  const dates = Object.keys(byDate).sort();
+  if (dates.length < 2) return null;
+  const first = dates[0], last = dates[dates.length - 1];
+  const daily: Array<CandlesCandle | null> = [];
+  for (let k = 3; k >= 1; k -= 1) {
+    const i = dates.length - k;
+    if (i < 0) { daily.push(null); continue; }
+    const close = candlesRound(byDate[dates[i]]);
+    daily.push([dates[i], close, close, close]);
+  }
+  const periods: Record<string, Array<CandlesCandle | null>> = {};
+  const timeframes = ['W', 'M', 'Q', 'Y'];
+  for (let t = 0; t < timeframes.length; t += 1) {
+    const timeframe = timeframes[t];
+    const current = candlePeriodStart(timeframe, last);
+    const candles: Array<CandlesCandle | null> = [];
+    for (let back = 2; back >= 0; back -= 1) {
+      const start = candlePeriodShift(timeframe, current, -back);
+      const next = candlePeriodShift(timeframe, current, 1 - back);
+      let min = Infinity, max = -Infinity, close = 0, found = false;
+      for (let i = 0; i < dates.length; i += 1) {
+        if (dates[i] < start) continue;
+        if (dates[i] >= next) break;
+        const value = byDate[dates[i]];
+        if (value < min) min = value;
+        if (value > max) max = value;
+        close = value;
+        found = true;
+      }
+      candles.push(found ? [start, candlesRound(min), candlesRound(max), candlesRound(close)] : null);
+    }
+    periods[timeframe] = candles;
+  }
+  const month = candlePeriodStart('M', last);
+  const ath: Array<[number, string] | null> = [];
+  const limits = [candlePeriodShift('M', month, -1), month];
+  for (let a = 0; a < limits.length; a += 1) {
+    let best: [number, string] | null = null;
+    for (let i = 0; i < dates.length && dates[i] < limits[a]; i += 1) {
+      if (!best || byDate[dates[i]] > best[0]) best = [byDate[dates[i]], dates[i]];
+    }
+    ath.push(best ? [candlesRound(best[0]), best[1]] : null);
+  }
+  return { asOf: last, close: candlesRound(byDate[last]), since: first, D: daily, W: periods.W, M: periods.M, Q: periods.Q, Y: periods.Y, ath };
+}
+
+/**
+ * Wraps the brand's Yahoo daily chart fetch (the swing request in Yahoo mode, the dividends request in history mode):
+ * every answer also fills `seen[ticker]` with the fund's entry, null for an answer that is no daily series (weekly bars, no
+ * result, not JSON, under 2 closes) or a truncated one (first bar more than 31 days after `meta.firstTradeDate` when the
+ * answer has it). The payload goes back untouched; only the entry is kept, never the series; a rejected fetch stores
+ * nothing and rethrows
+ */
+export function candlesTap(fetchChart: (url: string, ticker: string) => Promise<unknown>): { fetchChart: (url: string, ticker: string) => Promise<unknown>; seen: Record<string, CandlesEntry | null> } {
+  const seen: Record<string, CandlesEntry | null> = {};
+  return {
+    seen,
+    fetchChart: async (url: string, ticker: string): Promise<unknown> => {
+      const payload = await fetchChart(url, ticker);
+      const days = swingDaysFromChart(payload);
+      let entry = days ? candlesOf(days) : null;
+      if (entry) {
+        let json: unknown = payload;
+        if (typeof payload === 'string') {
+          try { json = JSON.parse(payload); } catch (_) { json = null; }
+        }
+        const chart = json && typeof json === 'object' ? (json as { chart?: { result?: unknown } }).chart : undefined;
+        const result = chart && Array.isArray(chart.result) && chart.result[0] && typeof chart.result[0] === 'object' ? (chart.result[0] as Record<string, unknown>) : {};
+        const meta = result.meta && typeof result.meta === 'object' ? (result.meta as Record<string, unknown>) : {};
+        const listed = meta.firstTradeDate;
+        if (typeof listed === 'number' && Number.isFinite(listed) && Date.parse(`${entry.since}T00:00:00Z`) - listed * 1000 > 31 * 86400000) entry = null;
+      }
+      seen[ticker] = entry;
+      return payload;
+    },
+  };
+}
+
+/** The file text of candles.json: one top-level key per line, `candles` with one symbol per line, a newline at the end */
+export function candlesText(doc: Record<string, unknown>): string {
+  const keys = Object.keys(doc);
+  const lines: string[] = [];
+  for (let k = 0; k < keys.length; k += 1) {
+    const key = keys[k];
+    if (key !== 'candles') { lines.push(`${JSON.stringify(key)}: ${JSON.stringify(doc[key])}`); continue; }
+    const candles = doc.candles && typeof doc.candles === 'object' ? (doc.candles as Record<string, unknown>) : {};
+    const symbols = Object.keys(candles).map((symbol) => `${JSON.stringify(symbol)}: ${JSON.stringify(candles[symbol])}`);
+    lines.push(symbols.length ? `"candles": {\n${symbols.join(',\n')}\n}` : '"candles": {}');
+  }
+  return `{\n${lines.join(',\n')}\n}\n`;
+}
+
+export type CandlesOptions = {
+  /** `candlesTap(...).seen`; `{}` when no chart was read this run (SKIP_YAHOO, deadline) */
+  rows?: Record<string, CandlesEntry | null>;
+  /** One call per fund whose chart gave no usable series (or a truncated one), for the brand's log */
+  onError?: (ticker: string, error: unknown) => void;
+  /** Clock of `generatedAt` (tests) */
+  now?: () => Date;
+};
+
+/**
+ * Writes `<feedRoot>/candles.json` (feedRoot = the folder of index.json) after the index rows are final. Entries: every
+ * fund of `funds` with a `dataFile`, sorted by ticker; a fund with a fresh entry in `rows` gets it, a fund with null in
+ * `rows`, with a fresh entry that starts more than 31 days after its published `since` (a truncated answer) or not in
+ * `rows` keeps its published entry (the first two are reported); a fund that left the index or has no `dataFile` loses
+ * it. The file is written atomically (tmp file plus rename) and only when its text changed with `generatedAt` left out;
+ * no file is created while there is no entry. Returns true when it wrote
+ */
+export async function writeCandles(feedRoot: URL | string, funds: unknown[], options?: CandlesOptions): Promise<boolean> {
+  const opts: CandlesOptions = options || {};
+  const fs = await import('node:fs/promises');
+  const { pathToFileURL } = await import('node:url');
+  const root = feedRoot instanceof URL ? new URL(feedRoot.href.replace(/\/?$/, '/')) : new URL(pathToFileURL(String(feedRoot).replace(/\/?$/, '/')).href);
+  const file = new URL('candles.json', root);
+  const text = await fs.readFile(file, 'utf8').catch(() => '');
+  let published: Record<string, unknown> | null = null;
+  try {
+    const parsed: unknown = text ? JSON.parse(text) : null;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) published = parsed as Record<string, unknown>;
+  } catch (_) { published = null; }
+  const old = published && published.candles && typeof published.candles === 'object' && !Array.isArray(published.candles) ? (published.candles as Record<string, unknown>) : {};
+  const rows = opts.rows && typeof opts.rows === 'object' ? opts.rows : {};
+  const tickers: string[] = [];
+  const list = Array.isArray(funds) ? funds : [];
+  for (let i = 0; i < list.length; i += 1) {
+    const row = list[i] as Record<string, unknown> | null;
+    if (!row || typeof row !== 'object' || typeof row.ticker !== 'string' || !row.ticker || typeof row.dataFile !== 'string' || row.dataFile === '') continue;
+    if (tickers.indexOf(row.ticker) < 0) tickers.push(row.ticker);
+  }
+  tickers.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const candles: Record<string, unknown> = {};
+  for (let i = 0; i < tickers.length; i += 1) {
+    const ticker = tickers[i];
+    const before = old[ticker] && typeof old[ticker] === 'object' ? (old[ticker] as Record<string, unknown>) : null;
+    let entry: unknown = before;
+    if (Object.prototype.hasOwnProperty.call(rows, ticker)) {
+      const fresh = rows[ticker];
+      const since = before && typeof before.since === 'string' ? Date.parse(`${before.since}T00:00:00Z`) : NaN;
+      if (!fresh) {
+        if (opts.onError) opts.onError(ticker, new Error('Yahoo chart is not a complete daily close series'));
+      } else if (Number.isFinite(since) && Date.parse(`${fresh.since}T00:00:00Z`) - since > 31 * 86400000) {
+        if (opts.onError) opts.onError(ticker, new Error(`Yahoo chart starts ${fresh.since}, after the published candles since ${String(before ? before.since : '')}`));
+      } else {
+        entry = fresh;
+      }
+    }
+    if (entry) candles[ticker] = entry;
+  }
+  const count = Object.keys(candles).length;
+  if (!published && !count) return false;
+  const stamp = (opts.now ? opts.now() : new Date()).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const doc: Record<string, unknown> = {
+    schemaVersion: 1, generatedAt: stamp, basis: 'Close', source: 'Yahoo Finance public chart API (split-adjusted daily close)',
+    timeframes: candleTimeframes(), counts: { symbols: count }, candles,
+  };
+  const withoutStamp = (value: Record<string, unknown>): string => {
+    const copy: Record<string, unknown> = {};
+    for (const key of Object.keys(value)) if (key !== 'generatedAt') copy[key] = value[key];
+    return JSON.stringify(copy);
+  };
+  if (published && typeof published.generatedAt === 'string' && withoutStamp(published) === withoutStamp(doc)) doc.generatedAt = published.generatedAt;
+  const next = candlesText(doc);
+  if (next === text) return false;
+  await fs.mkdir(root, { recursive: true });
+  const tmp = new URL(`candles.json.${process.pid}.tmp`, root);
+  await fs.writeFile(tmp, next, 'utf8');
+  await fs.rename(tmp, file);
+  return true;
+}
+// </candles>
