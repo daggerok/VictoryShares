@@ -830,8 +830,10 @@ export function yahooChartUrl(ticker: string, range: string, nowSeconds: number 
   const query = new URLSearchParams({ period1: String(period1), period2: String(nowSeconds + 86400), interval: '1d', events: 'div,splits' });
   return `${YAHOO_CHART}/${encodeURIComponent(ticker)}?${query}`;
 }
-async function fetchYahoo(ticker: string, range: string, config: Config): Promise<ChartDay[]> {
-  return parseYahooChart(await getJson(yahooChartUrl(ticker, range), `[ chart    ] ${ticker}`, yahooHeaders(), config));
+async function fetchYahoo(ticker: string, range: string, config: Config, period1: number | null = null): Promise<ChartDay[]> {
+  // period1: the retry of joinWindowedChart (from the last published day minus 10 days)
+  const url = period1 === null ? yahooChartUrl(ticker, range) : windowedChartUrl(yahooChartUrl(ticker, range), period1);
+  return parseYahooChart(await getJson(url, `[ chart    ] ${ticker}`, yahooHeaders(), config));
 }
 
 /** One run's SEC state: the two SEC ticker tables (each loaded once) and the N-PORT reader cache (submissions and documents). */
@@ -897,14 +899,23 @@ async function fetchEdgarHoldings(ticker: string, config: Config, published: { a
 
 /**
  * A fresh chart (a HISTORY_RANGE window or a truncated max answer) never shrinks the published history (and with it the published series): the published days older
- * than the first fresh day are put in front (shared windowed-chart block, Adj Close rescaled by the overlapping days). Null
- * when the chart cannot be joined: the fund is then kept as published.
+ * than the first fresh day are put in front (shared windowed-chart block, Adj Close rescaled by the overlapping days). A chart
+ * that does not join is asked once more through `refetch` from the last published day minus 10 days (joinWindowedChart,
+ * 2026-12-09); null when that does not join either: the caller keeps the published history and still updates the fund from
+ * VictoryShares, with one visible `[ chart    ]` line.
  */
-export function windowedDays(days: ChartDay[], published: ReadonlyArray<SheetRow>): ChartDay[] | null {
-  const fresh = days.filter(day => day.close !== null && day.adjClose !== null)
-    .map(day => ({ date: day.date, close: day.close as number, adjClose: day.adjClose as number, volume: 0, adjCloseRaw: day.adjCloseRaw ?? undefined }));
-  const merged = mergeWindowedChart({ days: fresh, dividends: [] }, published.map(row => ({ Date: row.Date, Close: row['Market Price'], 'Adj Close': row['Adj Close'] })));
-  if (!merged) return null;
+export async function windowedDays(ticker: string, chart: ChartDay[], published: ReadonlyArray<SheetRow>, refetch: ((period1: number) => Promise<ChartDay[]>) | null = null): Promise<ChartDay[] | null> {
+  // the block's chart shape, carrying the days it came from (the retry's when that one joined)
+  const windowed = (source: ChartDay[]) => ({
+    days: source.filter(day => day.close !== null && day.adjClose !== null)
+      .map(day => ({ date: day.date, close: day.close as number, adjClose: day.adjClose as number, volume: 0, adjCloseRaw: day.adjCloseRaw ?? undefined })),
+    dividends: [],
+    source,
+  });
+  const settled = await joinWindowedChart(ticker, windowed(chart), published.map(row => ({ Date: row.Date, Close: row['Market Price'], 'Adj Close': row['Adj Close'] })), [], refetch ? async (period1: number) => windowed(await refetch(period1)) : null);
+  if (settled.kept) return null;
+  const merged = settled.chart;
+  const days = merged.source;
   const first = days.length ? days[0].date : '';
   const older: ChartDay[] = merged.days.filter(day => day.date < first).map(day => ({ date: day.date, close: day.close, adjClose: day.adjClose, dividend: null, adjCloseRaw: day.adjCloseRaw ?? day.adjClose }));
   return older.concat(days);
@@ -1054,16 +1065,22 @@ async function buildFund(fund: Fund, key: string, config: Config, prior: JsonRec
 
   const previousHistory = await previousRows(fund.ticker, 'history');
   let days: ChartDay[] = [];
+  let chartKept = false;
   if (!config.skipYahoo) {
     try {
       days = await fetchYahoo(fund.ticker, config.historyRange, config);
       // A fresh chart never shrinks the published history: a HISTORY_RANGE window, and also a truncated `max` answer (2026-10-29:
       // Yahoo returned 2 bars for Franklin DVAL and USFI). A full `max` answer starts at inception: nothing older, unchanged
-      const windowed = days.length ? windowedDays(days, previousHistory.rows) : days;
-      if (!windowed) { days = []; failures.push(`[ chart    ] ${fund.ticker}: chart does not join the published history (${config.historyRange}, ${days.length} days)`); }
+      // A chart that still does not join keeps the published history and the fund is updated from the issuer (joinWindowedChart, 2026-12-09)
+      const windowed = days.length ? await windowedDays(fund.ticker, days, previousHistory.rows, async (period1) => {
+        const again = await fetchYahoo(fund.ticker, config.historyRange, config, period1);
+        if (!again.length) throw new Error('no price rows');
+        return again;
+      }) : days;
+      if (!windowed) { days = []; chartKept = true; }
       else days = windowed;
     } catch (error) { failures.push(errorText(error)); }
-    if (!days.length && previousHistory.rows.length && !failures.some(text => text.startsWith('[chart'))) failures.push(`[ chart    ] ${fund.ticker}: no price rows`);
+    if (!days.length && !chartKept && previousHistory.rows.length && !failures.some(text => text.startsWith('[chart'))) failures.push(`[ chart    ] ${fund.ticker}: no price rows`);
   }
   // A fund with published data is kept untouched when any required source failed. A brand-new fund whose holdings failed
   // (VCM and N-PORT gave no rows) is not published either, even when Yahoo answered: it fails and keeps a catalog-only
@@ -1078,11 +1095,13 @@ async function buildFund(fund: Fund, key: string, config: Config, prior: JsonRec
 
   const premium = parsePremiumDiscount(pdPayload);
   const freshHistory = days.length > 0;
-  const retainedHistory = !freshHistory && config.skipYahoo ? previousHistory.rows : [];
+  // SKIP_YAHOO and a kept history (a chart that does not join it) publish the history as it is
+  const retainedHistory = !freshHistory && (config.skipYahoo || chartKept) ? previousHistory.rows : [];
   const hRows = freshHistory ? historyRows(days, premium, previousHistory.rows) : retainedHistory;
   const historyAsOf = freshHistory ? days.at(-1)?.date ?? null : retainedHistory.at(-1)?.Date ?? null;
   const historySource = freshHistory
     ? 'Yahoo Finance daily adjusted market-price chart (explicit period1/period2, interval 1d) + VCM PremiumDiscount API (NAV is not provided in the Yahoo price series)'
+    : chartKept && prior && isRecord(prior.source) && typeof prior.source.historySource === 'string' ? prior.source.historySource
     : retainedHistory.length ? 'previously published history retained because SKIP_YAHOO is set' : 'Yahoo Finance history unavailable; no history has been published';
   const holdings: PagePlan = { kind: 'holdings', headers: official.headers, rows: holdRows, size: config.holdingsPageSize, asOfDate: holdingsAsOf, source: holdingSource };
   const history: PagePlan = { kind: 'history', headers: HISTORY_HEADERS, rows: hRows, size: config.historyPageSize, asOfDate: historyAsOf, source: historySource };
@@ -2304,17 +2323,9 @@ export type WindowedChartDividend = { epoch: number; amount: number };
  */
 export function mergeWindowedChart<C extends { days: WindowedChartDay[]; dividends: WindowedChartDividend[] }>(chart: C, published: ReadonlyArray<Record<string, unknown>>, publishedDistributions: ReadonlyArray<unknown> = []): C | null {
   if (!chart.days.length || !published.length) return chart;
-  const num = (value: unknown): number | null => {
-    const text = String(value === null || value === undefined ? '' : value).replace(/[\s,$]/g, '');
-    return text && Number.isFinite(Number(text)) ? Number(text) : null;
-  };
   const firstFresh = chart.days[0].date;
-  const rows: Array<{ date: string; close: number; adjClose: number; volume: number }> = [];
-  for (let i = 0; i < published.length; i++) {
-    const date = calendarIso(published[i].Date), close = num(published[i].Close), adjClose = num(published[i]['Adj Close']);
-    if (date && close !== null && adjClose !== null && adjClose > 0) rows.push({ date, close, adjClose, volume: num(published[i].Volume) || 0 });
-  }
-  rows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const parsed = windowedChartPublished(published, publishedDistributions);
+  const rows = parsed.rows;
   const older = rows.filter((row) => row.date < firstFresh);
   if (!older.length) return chart;
   const byDate = new Map<string, { close: number; adjClose: number }>();
@@ -2340,17 +2351,103 @@ export function mergeWindowedChart<C extends { days: WindowedChartDay[]; dividen
     return { date: row.date, close: row.close, adjClose: factor === 1 ? row.adjClose : Math.round(raw * 100) / 100, volume: row.volume, adjCloseRaw: raw };
   });
   const firstFreshEpoch = Date.UTC(Number(firstFresh.slice(0, 4)), Number(firstFresh.slice(5, 7)) - 1, Number(firstFresh.slice(8, 10))) / 1000;
-  const kept: WindowedChartDividend[] = [];
+  const kept = parsed.dividends.filter((dividend) => dividend.epoch < firstFreshEpoch);
+  return { ...chart, days: days.concat(chart.days), dividends: kept.concat(chart.dividends.filter((dividend) => dividend.epoch >= firstFreshEpoch)) };
+}
+
+/** The usable published history rows (date order) and distributions (epoch order) of mergeWindowedChart and joinWindowedChart. */
+function windowedChartPublished(published: ReadonlyArray<Record<string, unknown>>, publishedDistributions: ReadonlyArray<unknown>): { rows: Array<{ date: string; close: number; adjClose: number; volume: number }>; dividends: WindowedChartDividend[] } {
+  const num = (value: unknown): number | null => {
+    const text = String(value === null || value === undefined ? '' : value).replace(/[\s,$]/g, '');
+    return text && Number.isFinite(Number(text)) ? Number(text) : null;
+  };
+  const rows: Array<{ date: string; close: number; adjClose: number; volume: number }> = [];
+  for (let i = 0; i < published.length; i++) {
+    const date = calendarIso(published[i].Date), close = num(published[i].Close), adjClose = num(published[i]['Adj Close']);
+    if (date && close !== null && adjClose !== null && adjClose > 0) rows.push({ date, close, adjClose, volume: num(published[i].Volume) || 0 });
+  }
+  rows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const dividends: WindowedChartDividend[] = [];
   for (let i = 0; i < publishedDistributions.length; i++) {
     const cells = publishedDistributions[i];
     const date = Array.isArray(cells) ? calendarIso(cells[0]) : null;
     const amount = Array.isArray(cells) ? num(cells[1]) : null;
     if (!date || amount === null || amount <= 0) continue;
-    const epoch = Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10))) / 1000;
-    if (epoch < firstFreshEpoch) kept.push({ epoch, amount });
+    dividends.push({ epoch: Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10))) / 1000, amount });
   }
-  kept.sort((a, b) => a.epoch - b.epoch);
-  return { ...chart, days: days.concat(chart.days), dividends: kept.concat(chart.dividends.filter((dividend) => dividend.epoch >= firstFreshEpoch)) };
+  dividends.sort((a, b) => a.epoch - b.epoch);
+  return { rows, dividends };
+}
+
+/**
+ * The fresh Yahoo chart of one fund settled against its published history, never null (`kept` is true only in step 3), so a
+ * chart that does not join no longer fails the fund every run (2026-12-09: Franklin DVAL, MULT, USFI since 2026-10-23 and
+ * Goldman-Sachs GSCZ since 2026-11-20 were locked out with their issuer data, review B2). In order:
+ * 1. `mergeWindowedChart` joins it: the merged chart, no line
+ * 2. listing restart: the chart starts on or before Yahoo's `firstTradeDate` (the answer is complete since the listing), every
+ *    published day is older than its first day and the oldest is at most 31 days older (a pre-listing stub, GSCZ: two bars of
+ *    Nov 19 and 20 2026, Yahoo lists the fund from Nov 25): the fresh chart replaces the stub
+ * 3. otherwise the published history is kept (`kept: true`): the chart has only the published days (each marked with
+ *    `adjCloseRaw`, as the older days of a window) and the published distributions, every other field from the fresh chart.
+ *    The brand writes its published history unchanged (this chart, or its own "Yahoo skipped" path) and still publishes its
+ *    fresh issuer data: never a failed fund for it
+ * Steps 2 and 3 print one `[ chart    ]` line through `log` (console.warn, visible without VERBOSE); `note` is appended to the
+ * step 3 line (joinWindowedChart's retry). `published` and `publishedDistributions` as in mergeWindowedChart. Synchronous: for
+ * a brand helper that has no request at hand; with one, use joinWindowedChart.
+ */
+export function settleWindowedChart<C extends { days: WindowedChartDay[]; dividends: WindowedChartDividend[]; firstTradeDate?: number | null }>(ticker: string, chart: C, published: ReadonlyArray<Record<string, unknown>>, publishedDistributions: ReadonlyArray<unknown> = [], log: (line: string) => void = (line) => console.warn(line), note = ''): { chart: C; kept: boolean } {
+  const merged = mergeWindowedChart(chart, published, publishedDistributions);
+  if (merged) return { chart: merged, kept: false };
+  const parsed = windowedChartPublished(published, publishedDistributions);
+  const dates = parsed.rows.map((row) => row.date);
+  const last = dates[dates.length - 1] ?? '';
+  const epochOf = (iso: string): number => Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10))) / 1000;
+  const span = chart.days.length ? `${chart.days.length} days ${chart.days[0].date}..${chart.days[chart.days.length - 1].date}` : '0 days';
+  const first = chart.days.length ? chart.days[0].date : '';
+  const listed = typeof chart.firstTradeDate === 'number' && Number.isFinite(chart.firstTradeDate) ? new Date(chart.firstTradeDate * 1000).toISOString().slice(0, 10) : '';
+  if (first && listed && first <= listed && dates.length && last < first && epochOf(first) - epochOf(dates[0]) <= 31 * 86_400) {
+    log(`[ ${'chart'.padEnd(8)} ] ${ticker}: Yahoo lists the fund from ${listed}: the chart (${span}) replaces the ${dates.length} published days ${dates[0]}..${last}`);
+    return { chart, kept: false };
+  }
+  const days: WindowedChartDay[] = parsed.rows.map((row) => ({ date: row.date, close: row.close, adjClose: row.adjClose, volume: row.volume, adjCloseRaw: row.adjClose }));
+  log(`[ ${'chart'.padEnd(8)} ] ${ticker}: the chart (${span}) does not join the published history (${dates.length} days until ${last || 'none'})${note}: kept the published history, the issuer data is updated`);
+  return { chart: { ...chart, days, dividends: parsed.dividends }, kept: true };
+}
+
+/**
+ * settleWindowedChart with one more request first: when no fresh day is a published day, `refetch(period1)` asks again from
+ * the last published day minus 10 days (epoch seconds), so the answer can overlap; the retry chart is used when it joins (one
+ * `[ chart    ]` line), else the first chart is settled (listing restart or kept, the retry's outcome in the line).
+ */
+export async function joinWindowedChart<C extends { days: WindowedChartDay[]; dividends: WindowedChartDividend[]; firstTradeDate?: number | null }>(ticker: string, chart: C, published: ReadonlyArray<Record<string, unknown>>, publishedDistributions: ReadonlyArray<unknown> = [], refetch: ((period1: number) => Promise<C>) | null = null, log: (line: string) => void = (line) => console.warn(line)): Promise<{ chart: C; kept: boolean }> {
+  const merged = mergeWindowedChart(chart, published, publishedDistributions);
+  if (merged) return { chart: merged, kept: false };
+  const dates = windowedChartPublished(published, []).rows.map((row) => row.date);
+  const last = dates[dates.length - 1] ?? '';
+  let note = '';
+  if (refetch && last && !chart.days.some((day) => dates.indexOf(day.date) >= 0)) {
+    const period1 = Date.UTC(Number(last.slice(0, 4)), Number(last.slice(5, 7)) - 1, Number(last.slice(8, 10))) / 1000 - 10 * 86_400;
+    const from = new Date(period1 * 1000).toISOString().slice(0, 10);
+    try {
+      const again = await refetch(period1);
+      const joined = mergeWindowedChart(again, published, publishedDistributions);
+      const span = (days: WindowedChartDay[]): string => (days.length ? `${days.length} days ${days[0].date}..${days[days.length - 1].date}` : '0 days');
+      if (joined) {
+        log(`[ ${'chart'.padEnd(8)} ] ${ticker}: the chart (${span(chart.days)}) did not join the published history (until ${last}); the request from ${from} joined it`);
+        return { chart: joined, kept: false };
+      }
+      note = `, nor the request from ${from} (${span(again.days)})`;
+    } catch (error) {
+      note = `, the request from ${from} failed (${error instanceof Error ? error.message : String(error)})`;
+    }
+  }
+  return settleWindowedChart(ticker, chart, published, publishedDistributions, log, note);
+}
+
+/** A Yahoo chart URL with `period1` set to the given epoch seconds (added when the URL has none): the request of joinWindowedChart's retry. */
+export function windowedChartUrl(url: string, period1: number): string {
+  const value = `period1=${Math.max(0, Math.floor(period1))}`;
+  return /[?&]period1=\d*/.test(url) ? url.replace(/([?&])period1=\d*/, (_match: string, separator: string) => `${separator}${value}`) : `${url}${url.indexOf('?') >= 0 ? '&' : '?'}${value}`;
 }
 // </windowed-chart>
 
