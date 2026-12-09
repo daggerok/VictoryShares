@@ -3381,6 +3381,60 @@ export function dividendsTap(fetchChart: (url: string, ticker: string) => Promis
   };
 }
 
+/** Own-request mode: the run stops taking new funds this long after it started (the soft deadline of every brand, etf-updater-contract) */
+export function dividendSoftDeadlineMs(): number {
+  return 25 * 60000;
+}
+
+/** Own-request mode: the requests get at least this long, also when the fund loop already reached the soft deadline (old fixed budget: 150 s) */
+export function dividendMinBudgetMs(): number {
+  return 60000;
+}
+
+/**
+ * The published refresh date of each fund's Yahoo chart: `asOf` of its ranges.json entry, else of its candles.json entry (both
+ * are written from the same request as the dividends in own-request mode); a fund in neither file is absent. A missing or
+ * broken file counts as empty
+ */
+export async function dividendRefreshDates(feedRoot: URL | string): Promise<Record<string, string>> {
+  const fs = await import('node:fs/promises');
+  const { pathToFileURL } = await import('node:url');
+  const root = feedRoot instanceof URL ? new URL(feedRoot.href.replace(/\/?$/, '/')) : new URL(pathToFileURL(String(feedRoot).replace(/\/?$/, '/')).href);
+  const out: Record<string, string> = {};
+  const files = [['ranges.json', 'ranges'], ['candles.json', 'candles']];
+  for (let f = 0; f < files.length; f += 1) {
+    const text = await fs.readFile(new URL(files[f][0], root), 'utf8').catch(() => '');
+    let doc: unknown = null;
+    try { doc = text ? JSON.parse(text) : null; } catch (_) { doc = null; }
+    const entries = doc && typeof doc === 'object' ? (doc as Record<string, unknown>)[files[f][1]] : null;
+    if (!entries || typeof entries !== 'object' || Array.isArray(entries)) continue;
+    const tickers = Object.keys(entries);
+    for (let i = 0; i < tickers.length; i += 1) {
+      const entry = (entries as Record<string, unknown>)[tickers[i]];
+      const asOf = entry && typeof entry === 'object' ? (entry as Record<string, unknown>).asOf : null;
+      if (!(tickers[i] in out) && typeof asOf === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(asOf)) out[tickers[i]] = asOf;
+    }
+  }
+  return out;
+}
+
+/**
+ * Own-request mode: the order of the requests, oldest refresh first (dividendRefreshDates; a fund without a date before every
+ * dated one), equal dates in row order. A budget cut then leaves the most recently refreshed funds for the next run, so every
+ * fund is reached within a few runs (review EB3: "dividend keys null first" put the non-paying funds in front of every run
+ * and Goldman-Sachs read the same 77 of 200 funds run after run)
+ */
+export function dividendQueueOrder(tickers: string[], refreshed: Record<string, string>): number[] {
+  const order: number[] = [];
+  for (let i = 0; i < tickers.length; i += 1) order.push(i);
+  const dateOf = (i: number): string => (Object.prototype.hasOwnProperty.call(refreshed, tickers[i]) ? refreshed[tickers[i]] : '');
+  order.sort((a, b) => {
+    const da = dateOf(a), db = dateOf(b);
+    return da < db ? -1 : da > db ? 1 : a - b;
+  });
+  return order;
+}
+
 export type DividendsOptions = {
   /** Tap mode: `dividendsTap(...).seen` of the swing request */
   charts?: Record<string, DividendsChart | null>;
@@ -3392,17 +3446,23 @@ export type DividendsOptions = {
   previous?: unknown[] | null;
   /** Own-request mode: parallel chart requests, default 4 */
   concurrency?: number;
-  /** Own-request mode: time for all requests, default 150000 ms; funds left after it keep their published keys */
+  /** Own-request mode: time for all requests (tests); default the time left to `deadlineAt`, at least dividendMinBudgetMs() */
   budgetMs?: number;
-  /** One call per failed chart (and `*` once for the budget), for the brand's log */
+  /** Own-request mode: epoch ms of the run's soft deadline; default process start + dividendSoftDeadlineMs() */
+  deadlineAt?: number;
+  /** One call per failed chart, for the brand's log */
   onError?: (ticker: string, error: unknown) => void;
+  /** The budget line, printed whenever the budget leaves funds unread (default console.warn: visible without VERBOSE) */
+  log?: (line: string) => void;
 };
 
 /**
  * The index rows with the eight dividend keys in every `metrics`, after the swing keys and before `returnsBasis` and
  * `performanceAsOf`. Wired once: `withDividends(feedRoot, await withSwing(...), options)`.
  * - Tap mode (`charts`): a fund with a complete chart gets fresh keys, an incomplete chart is reported and keeps the published keys
- * - Own-request mode (`fetchChart`): one swingChartUrl request per fund of `tickers`, funds without published keys first, within `budgetMs`
+ * - Own-request mode (`fetchChart`): one swingChartUrl request per fund of `tickers`, oldest refresh first (dividendQueueOrder over
+ *   the published ranges.json and candles.json of `feedRoot`), until the soft deadline (`deadlineAt`, at least dividendMinBudgetMs());
+ *   funds left unread keep their published keys and are named in one `[ dividend ]` budget line through `log`
  * - A failed source never changes a published fund (`previous`, else the row's own keys); a row without `dataFile` gets
  *   dividendsEmpty(); a row without a `metrics` object is left as it is
  */
@@ -3444,17 +3504,13 @@ export async function withDividends<T>(feedRoot: URL | string, funds: T[], optio
   } else if (opts.fetchChart) {
     const fetchChart = opts.fetchChart;
     const wanted = Array.isArray(opts.tickers) ? opts.tickers.map((t) => String(t)) : null;
-    const missing: number[] = [], rest: number[] = [];
-    for (let i = 0; i < rows.length; i += 1) {
-      if (!hasData(rows[i]) || (wanted && wanted.indexOf(tickerOf(rows[i])) < 0)) continue;
-      const old = own(before[tickerOf(rows[i])]) || own(rows[i]);
-      let known = false;
-      if (old) for (let k = 0; k < keys.length; k += 1) if ((old as unknown as Record<string, unknown>)[keys[k]] !== null) known = true;
-      (known ? rest : missing).push(i);
-    }
-    const queue = missing.concat(rest);
-    const budget = opts.budgetMs === undefined || !Number.isFinite(Number(opts.budgetMs)) ? 150000 : Math.max(0, Number(opts.budgetMs));
+    const picked: number[] = [];
+    for (let i = 0; i < rows.length; i += 1) if (hasData(rows[i]) && !(wanted && wanted.indexOf(tickerOf(rows[i])) < 0)) picked.push(i);
+    const refreshed = await dividendRefreshDates(feedRoot);
+    const queue = dividendQueueOrder(picked.map((i) => tickerOf(rows[i])), refreshed).map((k) => picked[k]);
     const started = Date.now();
+    const deadlineAt = opts.deadlineAt !== undefined && Number.isFinite(Number(opts.deadlineAt)) ? Number(opts.deadlineAt) : started - process.uptime() * 1000 + dividendSoftDeadlineMs();
+    const budget = opts.budgetMs !== undefined && Number.isFinite(Number(opts.budgetMs)) ? Math.max(0, Number(opts.budgetMs)) : Math.max(dividendMinBudgetMs(), deadlineAt - started);
     let next = 0, spent = false;
     const worker = async (): Promise<void> => {
       while (next < queue.length) {
@@ -3475,7 +3531,11 @@ export async function withDividends<T>(feedRoot: URL | string, funds: T[], optio
     const workers: Array<Promise<void>> = [];
     for (let i = 0; i < lanes; i += 1) workers.push(worker());
     await Promise.all(workers);
-    if (spent) report('*', new Error(`dividends budget of ${Math.round(budget / 1000)} s reached, ${queue.length - next} funds keep their published dividend metrics`));
+    if (spent) {
+      const left = queue.slice(next).map((i) => tickerOf(rows[i]));
+      const line = `[ ${'dividend'.padEnd(8)} ] budget of ${Math.round(budget / 1000)} s reached: ${left.length} of ${queue.length} funds not read this run (oldest refresh first next run), their published dividend metrics and chart data kept: ${left.slice(0, 10).join(', ')}${left.length > 10 ? ` and ${left.length - 10} more` : ''}`;
+      (opts.log || ((text: string) => console.warn(text)))(line);
+    }
   }
   const out: T[] = [];
   for (let i = 0; i < rows.length; i += 1) {
