@@ -242,8 +242,8 @@
    "holdings/001.json"
   ],
   "pageSize": 250,
-  "totalRows": 103,
-  "asOfDate": "2026-12-08",
+  "totalRows": 104,
+  "asOfDate": "2026-12-09",
   "source": "VCM AllHoldings JSON"
  },
  "history": {
@@ -255,7 +255,7 @@
   "asOfDate": "2026-12-08",
   "source": "Yahoo Finance daily adjusted market-price chart (explicit period1/period2, interval 1d) + VCM PremiumDiscount API (NAV is not provided in the Yahoo price series)"
  },
- "holdingsCount": 103,
+ "holdingsCount": 104,
  "historyCount": 366,
  "distributionCount": 13,
  "netAssets": 332630543.07,

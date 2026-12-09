@@ -1,5 +1,5 @@
 {
- "generatedAt": "2026-12-09T04:11:29Z",
+ "generatedAt": "2026-12-09T06:07:16Z",
  "source": {
   "provider": "VictoryShares ETFs (Victory Capital Management)",
   "market": "us",
@@ -13,7 +13,7 @@
  },
  "counts": {
   "funds": 25,
-  "holdings": 8196,
+  "holdings": 8188,
   "history": 41229
  },
  "funds": [
@@ -141,7 +141,7 @@
     "returnsBasis": "official VictoryShares (VCM) NAV returns from the published month-end performance table; cumulative 3-, 5- and 10-year total returns derived from the published annualized NAV returns; yields are issuer-published; Yahoo market-price history is not used for returns",
     "performanceAsOf": "2026-11-30"
    },
-   "holdings": 288,
+   "holdings": 289,
    "history": 366
   },
   {
@@ -1157,7 +1157,7 @@
     "returnsBasis": "official VictoryShares (VCM) NAV returns from the published month-end performance table; cumulative 3-, 5- and 10-year total returns derived from the published annualized NAV returns; yields are issuer-published; Yahoo market-price history is not used for returns",
     "performanceAsOf": "2026-11-30"
    },
-   "holdings": 103,
+   "holdings": 104,
    "history": 366
   },
   {
@@ -1665,7 +1665,7 @@
     "returnsBasis": "official VictoryShares (VCM) NAV returns from the published month-end performance table; cumulative 3-, 5- and 10-year total returns derived from the published annualized NAV returns; yields are issuer-published; Yahoo market-price history is not used for returns",
     "performanceAsOf": "2026-11-30"
    },
-   "holdings": 1650,
+   "holdings": 1639,
    "history": 1300
   },
   {
@@ -2046,7 +2046,7 @@
     "returnsBasis": "official VictoryShares (VCM) NAV returns from the published month-end performance table; cumulative 3-, 5- and 10-year total returns derived from the published annualized NAV returns; yields are issuer-published; Yahoo market-price history is not used for returns",
     "performanceAsOf": "2026-11-30"
    },
-   "holdings": 1272,
+   "holdings": 1273,
    "history": 2290
   },
   {
@@ -2883,11 +2883,11 @@
     "range52wAsOf": "2026-12-08",
     "range52wSince": "2026-09-23",
     "range52wBasis": "Market Price",
-    "pctFrom52wHigh": -0.91,
+    "pctFrom52wHigh": -0.9,
     "athPrice": 25.48,
     "athDate": "2026-11-05",
     "athBasis": "daily closes since 2026-09-23",
-    "pctFromAth": -0.91,
+    "pctFromAth": -0.9,
     "volatility1y": null,
     "sigmaFromMean60d": null,
     "high60d": null,
@@ -3156,7 +3156,7 @@
     "payFrequency": "monthly",
     "perf1y": 10.61,
     "perf3y": 46.51,
-    "perf5y": 48.48,
+    "perf5y": 48.49,
     "perf10y": null,
     "perfSi": 142.42,
     "maxDrawdown1y": -7.11,
