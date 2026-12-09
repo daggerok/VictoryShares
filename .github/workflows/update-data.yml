@@ -203,7 +203,6 @@ jobs:
       - name: Resolve file defaults and manual overrides
         env:
           DISPATCH_INPUTS: ${{ toJSON(inputs) }}
-          PROTECTED_SEC_UA: ${{ vars.SEC_UA }}
         run: |
           bun --eval '
             import { resolveControls } from "./scripts/update-data.ts";
@@ -218,12 +217,16 @@ jobs:
             const file = await Bun.file("scripts/update-data.config.json").json();
             // Protected repository Actions variables: highest precedence, applied only when nonblank (never printed).
             const protectedVars = {};
-            if ((process.env.PROTECTED_SEC_UA ?? "").trim()) protectedVars.SEC_UA = process.env.PROTECTED_SEC_UA.trim();
+            // secret controls come only from their repository secret, as env of the updater step (masked, never in GITHUB_ENV)
+            for (const key of ["SEC_UA"]) if (key in advanced) { console.error(key + " comes only from the repository secret: remove it from advanced"); process.exit(1); }
             const controls = resolveControls(file, advanced, individual, protectedVars);
+            for (const key of ["SEC_UA"]) delete controls[key];
             await appendFile(process.env.GITHUB_ENV,
               Object.entries(controls).map(([key, value]) => `${key}=${value}\n`).join(""));
           '
       - name: Generate api/victoryshares static data
+        env:
+          SEC_UA: ${{ secrets.SEC_UA }}
         run: bun ./scripts/update-data.ts
       - name: Commit updated data
         if: ${{ !cancelled() }}

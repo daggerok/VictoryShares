@@ -78,7 +78,7 @@ describe('controls', () => {
 
   test('brand env aliases: VICTORYSHARES_<NAME> for every control and HISTORICAL_PAGE_SIZE, plain name wins, same validation', () => {
     const file = configFile();
-    const sample: Record<string, string> = { CONCURRENCY: '7', TICKERS: 'AAA', MAX_RETRIES: '4', HISTORY_RANGE: '5y', SKIP_YAHOO: 'true', TER: '0:1', SEC_UA: 'me me@x.io' };
+    const sample: Record<string, string> = { CONCURRENCY: '7', TICKERS: 'AAA', MAX_RETRIES: '4', HISTORY_RANGE: '5y', SKIP_YAHOO: 'true', TER: '0:1', SEC_UA: 'me test@invalid.test' };
     for (const key of CONTROL_NAMES) {
       const value = sample[key] ?? file[key];
       expect([key, resolveControls(file, {}, {}, { [`VICTORYSHARES_${key}`]: value })[key]]).toEqual([key, value]);
@@ -132,8 +132,8 @@ describe('controls', () => {
   });
 
   test('SEC_UA defaults to the daggerok contact, a blank value falls back to it', () => {
-    expect(configFile().SEC_UA).toBe('daggerok ETF feed daggerok@gmail.com');
-    expect([readConfig(resolveControls(configFile())).secUa, readConfig({ SEC_UA: '' }).secUa, readConfig({ SEC_UA: '   ' }).secUa]).toEqual(Array(3).fill('daggerok ETF feed daggerok@gmail.com'));
+    expect(configFile().SEC_UA).toBe('');
+    expect([readConfig(resolveControls(configFile())).secUa, readConfig({ SEC_UA: '' }).secUa, readConfig({ SEC_UA: '   ' }).secUa]).toEqual(Array(3).fill(''));
     expect(readConfig({ SEC_UA: 'me me@x.test' }).secUa).toBe('me me@x.test');
   });
 });
