@@ -850,6 +850,52 @@ describe('pipeline 5', () => {
     await runUpdate(controlsFor({ TICKERS: 'AAA' }));
     expect(indexOf(dir).funds.map((row: { ticker: string }) => row.ticker)).toEqual(['AAA', 'BBB']);
   });
+
+  test('a chart that does not join is asked once more from the last published day minus 10 days: not joined twice keeps the history and updates the fund', async () => {
+    const world = newWorld(['AAA']); world.historyDays = 30; installWorld(world);
+    await runUpdate(controlsFor());
+    const history = () => Object.fromEntries(Object.entries(readTree(dir)).filter(([file]) => file.startsWith('/funds/AAA/history/')));
+    const published = history();
+    const meta = readFileSync(join(dir, 'funds', 'AAA', 'meta.json'), 'utf8');
+    const last = world.end; // the last published day, close 20.29
+    const day = (stamp: number) => Math.floor(stamp / DAY) * DAY;
+    const chart = (stamps: number[]) => {
+      const close = stamps.map((stamp) => (stamp === last ? 20.29 : stamp === last - DAY ? 20.28 : 20.5));
+      return new Response(JSON.stringify({ chart: { result: [{ meta: { dataGranularity: '1d' }, timestamp: stamps, indicators: { quote: [{ close }], adjclose: [{ adjclose: close }] }, events: {} }] } }), { status: 200 });
+    };
+    let retry: number[] | null = null;
+    const chartUrls: string[] = [];
+    const good = globalThis.fetch;
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      if (!url.includes('/chart/AAA?') || url.includes('includePrePost=false')) return good(input as RequestInfo, init);
+      chartUrls.push(url);
+      return chart(url.includes('period1=0&') ? [last + 13 * DAY] : retry ?? [last + 13 * DAY]);
+    }) as unknown as typeof fetch;
+    world.navOf.AAA = '26.00';
+    const warned: string[] = [];
+    console.warn = (...args: unknown[]) => { warned.push(args.join(' ')); };
+    try {
+      // no overlap twice (Yahoo serves one bar 13 days after the last published day): the history stays byte for byte, the new NAV is published, not failed
+      expect(await runUpdate(controlsFor({ TICKERS: 'AAA' }))).toMatchObject({ failures: 0, updated: 1 });
+      expect(history()).toEqual(published);
+      expect(readFileSync(join(dir, 'funds', 'AAA', 'meta.json'), 'utf8')).not.toBe(meta);
+      expect(metaOf(dir, 'AAA').nav.value).toBe(26);
+      expect(chartUrls.some((url) => url.includes(`period1=${day(last) - 10 * DAY}&`))).toBe(true); // the last published day minus 10 days
+      expect(warned.filter((line) => line.startsWith('[ chart    ] AAA:'))).toHaveLength(1);
+      expect(warned[warned.length - 1]).toContain('kept the published history');
+      expect(process.exitCode ?? 0).toBe(0);
+
+      // the request from 10 days before overlaps the published days: joined, the history grows
+      retry = [last - DAY, last, last + 13 * DAY];
+      await runUpdate(controlsFor({ TICKERS: 'AAA' }));
+      expect(metaOf(dir, 'AAA').history.totalRows).toBe(31);
+      expect(warned[warned.length - 1]).toContain('joined it');
+      expect(process.exitCode ?? 0).toBe(0);
+    } finally {
+      console.warn = realConsole.warn;
+    }
+  });
 });
 
 // ===========================================================================
