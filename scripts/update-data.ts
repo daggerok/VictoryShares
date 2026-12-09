@@ -2876,8 +2876,10 @@ export async function withSwing<T>(feedRoot: URL | string, funds: T[], options?:
 
 // <dividends> shared block of .claude/tools/etfs/etf-std/dividends.block.ts, applied by apply-block.ts: never edit it in one repo
 // The formulas are those of investments/Stocks/scripts/update-data.ts `dividendMetrics` and scripts/metrics/dividends.ts
-// `dividendHistory`, rewritten without top-level consts (the block sits after `await main()`). Two ETF differences: the
-// listing year (year of `meta.firstTradeDate`) is dropped from the yearly sums, and the cut tolerance is 20% instead of 10%.
+// `dividendHistory` and `forwardDividend` (since 2026-12-09: dividendRate = the last N regular payments, specials out, a cut at
+// its new level), rewritten without top-level consts (the block sits after `await main()`). Two ETF differences: the listing
+// year (year of `meta.firstTradeDate`) is dropped from the yearly sums, and the cut tolerance is 20% instead of 10% (also in the
+// cut test of dividendForward).
 // Source: the dividend events of the Yahoo daily chart (swingChartUrl, split adjusted), never the brand distributions.
 // etf-std/blocks.test.ts runs this block and the Stocks functions on the same data and expects identical output.
 export type DividendEvent = { date: string; amount: number };
@@ -2887,13 +2889,13 @@ export type DividendsChart = { asOf: string; firstDay: string; listed: string | 
 
 /** The eight dividend keys of an index row's `metrics`, in key order */
 export type DividendRow = {
-  dividendRate: number | null; // sum of the amounts with ex-dates in the 365.25 days up to asOf, 4 decimals
+  dividendRate: number | null; // the last N regular payments, specials out, a cut at its new level (dividendForward), 4 decimals
   dividendGrowth: number | null; // last complete calendar year against the year before, percent
   dividendGrowth3y: number | null; // yearly rate over 3 years, percent
   dividendGrowth5y: number | null; // yearly rate over 5 years, percent
   dividendStreak: number | null; // complete calendar years in a row with a higher sum than the base year
   dividendCut10y: boolean | null; // a confirmed cut in the last 10 complete calendar years
-  paymentsPerYear: number | null; // events with ex-dates in the 365.25 days up to asOf (the dividendRate window)
+  paymentsPerYear: number | null; // the regular payments summed in dividendRate
   payFrequency: string | null; // weekly, monthly, quarterly, semiannual, annual or irregular (dividendPayFrequency)
 };
 
@@ -2933,7 +2935,7 @@ function dividendMonthIndex(date: string): number {
 }
 
 /**
- * Payments in the dividendRate window (`date > asOf - 365.25 days`) and the payment frequency, first rule that matches:
+ * Payments in the 365.25 days up to asOf and the payment frequency, first rule that matches:
  * no event in the window -> null; 40 events or more -> weekly; 11 calendar months or more, or the last 4 events of the whole
  * history in 4 consecutive calendar months with the newest in the window -> monthly; first bar less than 365 days before asOf
  * -> null (too young to tell); 3 to 5 months and 6 events or fewer -> quarterly; 2 months -> semiannual; 1 month -> annual;
@@ -2973,6 +2975,135 @@ export function dividendPayFrequency(events: DividendEvent[], asOf: string, firs
   else if (months === 1) frequency = 'annual';
   else frequency = 'irregular';
   return { paymentsPerYear: count, payFrequency: frequency };
+}
+
+/** A payment above this factor times the median of the regular payments before it is a special dividend */
+export function dividendSpecialFactor(): number {
+  return 3;
+}
+
+/** The special test looks at up to this many regular payments before the event */
+export function dividendSpecialLookback(): number {
+  return 8;
+}
+
+/** Under this many regular payments before an event nothing is special */
+export function dividendSpecialMinBase(): number {
+  return 3;
+}
+
+/** Regular payments a year of a frequency (0 for irregular or unknown): the forward rate sums the payments of this many periods */
+export function dividendPaymentsByFrequency(frequency: string | null): number {
+  if (frequency === 'weekly') return 52;
+  if (frequency === 'monthly') return 12;
+  if (frequency === 'quarterly') return 4;
+  if (frequency === 'semiannual') return 2;
+  if (frequency === 'annual') return 1;
+  return 0;
+}
+
+/** ISO date n calendar months before `iso`, the day clamped to the month's last day (Stocks scripts/metrics/ranges.ts minusMonths) */
+export function dividendMinusMonths(iso: string, n: number): string {
+  const parts = iso.split('-');
+  const y = Number(parts[0]), m = Number(parts[1]), d = Number(parts[2]);
+  const target = new Date(Date.UTC(y, m - 1 - n, 1));
+  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+  target.setUTCDate(Math.min(d, lastDay));
+  return target.toISOString().slice(0, 10);
+}
+
+function dividendDayMs(date: string): number {
+  return Date.parse(`${date}T00:00:00Z`);
+}
+
+function dividendByDate(a: DividendEvent, b: DividendEvent): number {
+  return a.date < b.date ? -1 : a.date > b.date ? 1 : 0;
+}
+
+/**
+ * The payments split into regular ones and specials, both sorted by date (Stocks scripts/metrics/dividends.ts splitDividends).
+ * A special is above dividendSpecialFactor() times `usual`, the median of the up to dividendSpecialLookback() regular payments
+ * before it, and above that factor times the last regular payment, while neither neighbour event is above the first line too
+ * (two in a row are a new level). Under dividendSpecialMinBase() regular payments before it nothing is special
+ */
+export function dividendSplit(events: DividendEvent[]): { regular: DividendEvent[]; specials: Array<{ date: string; amount: number; usual: number }> } {
+  const list: DividendEvent[] = [];
+  const all = Array.isArray(events) ? events : [];
+  for (let i = 0; i < all.length; i += 1) {
+    const event = all[i];
+    if (event && typeof event.date === 'string' && typeof event.amount === 'number' && Number.isFinite(event.amount) && event.amount > 0) list.push(event);
+  }
+  list.sort(dividendByDate);
+  const factor = dividendSpecialFactor();
+  const regular: DividendEvent[] = [];
+  const specials: Array<{ date: string; amount: number; usual: number }> = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const event = list[i];
+    const base = regular.slice(-dividendSpecialLookback()).map((e) => e.amount).sort((a, b) => a - b);
+    if (base.length >= dividendSpecialMinBase()) {
+      const mid = Math.floor(base.length / 2);
+      const usual = base.length % 2 ? base[mid] : (base[mid - 1] + base[mid]) / 2;
+      const above = (e: DividendEvent | undefined): boolean => !!e && e.amount > factor * usual;
+      if (above(event) && event.amount > factor * regular[regular.length - 1].amount && !above(list[i - 1]) && !above(list[i + 1])) {
+        specials.push({ date: event.date, amount: event.amount, usual });
+        continue;
+      }
+    }
+    regular.push(event);
+  }
+  return { regular, specials };
+}
+
+/**
+ * The yearly dividend per share behind dividendRate (Stocks scripts/metrics/dividends.ts forwardDividend, line by line; Q34 a,
+ * 2026-12-09), from the regular payments: frequency from dividendPayFrequency of all payments, N by dividendPaymentsByFrequency;
+ * a special with no regular payment within half a period counts as one of `usual`; while the newest regular payment is within
+ * 1.5 periods of asOf the payments of the last N periods counted back from it (dates after newest - (N - 0.5) periods, never
+ * before the 12 calendar months), and for quarterly and slower payers a cut (more than `tolerance` below the payment before it
+ * and the same-season one a year earlier, every later payment still below its year-ago one) caps the older payments of the
+ * window at the cut amount; else (irregular, young, stopped) the regular payments in the exclusive 12 calendar months
+ */
+export function dividendForward(events: DividendEvent[], asOf: string, firstDay: string, tolerance?: number): { rate: number; paymentsPerYear: number | null; payFrequency: string | null } {
+  const cutTolerance = tolerance === undefined ? dividendCutTolerance() : tolerance;
+  const day = 86400000;
+  const split = dividendSplit(events);
+  const frequency = dividendPayFrequency(Array.isArray(events) ? events.slice().sort(dividendByDate) : [], asOf, firstDay).payFrequency;
+  const n = dividendPaymentsByFrequency(frequency);
+  const period = n ? (365.25 / n) * day : 0;
+  const regular = split.regular.slice();
+  const filled: Record<string, boolean> = {};
+  if (n) {
+    for (let s = 0; s < split.specials.length; s += 1) {
+      const special = split.specials[s];
+      let near = false;
+      for (let i = 0; i < split.regular.length; i += 1) if (Math.abs(dividendDayMs(split.regular[i].date) - dividendDayMs(special.date)) <= period / 2) near = true;
+      if (!near) { regular.push({ date: special.date, amount: special.usual }); filled[special.date] = true; }
+    }
+    regular.sort(dividendByDate);
+  }
+  const newest = regular[regular.length - 1];
+  if (n && newest && dividendDayMs(asOf) - dividendDayMs(newest.date) <= 1.5 * period) {
+    const start = Math.max(dividendDayMs(newest.date) - (n - 0.5) * period, dividendDayMs(dividendMinusMonths(asOf, 12)));
+    let first = regular.length - 1;
+    while (first > 0 && dividendDayMs(regular[first - 1].date) > start) first -= 1;
+    let cut = -1;
+    if (n <= 4) {
+      const below = (amount: number, base: number): boolean => amount < (1 - cutTolerance) * base - 1e-9;
+      const lower = (i: number): boolean => i - n >= 0 && Math.abs(dividendDayMs(regular[i].date) - dividendDayMs(regular[i - n].date) - 365.25 * day) <= period / 2 && below(regular[i].amount, regular[i - n].amount);
+      for (let i = regular.length - 1; i >= first && i >= 1; i -= 1) {
+        if (filled[regular[i].date]) continue;
+        if (!lower(i)) break;
+        if (below(regular[i].amount, regular[i - 1].amount)) { cut = i; break; }
+      }
+    }
+    let rate = 0;
+    for (let i = first; i < regular.length; i += 1) rate += i < cut ? Math.min(regular[i].amount, regular[cut].amount) : regular[i].amount;
+    return { rate, paymentsPerYear: regular.length - first, payFrequency: frequency };
+  }
+  const from = dividendMinusMonths(asOf, 12);
+  let rate = 0, count = 0;
+  for (let i = 0; i < regular.length; i += 1) if (regular[i].date > from) { rate += regular[i].amount; count += 1; }
+  return { rate, paymentsPerYear: count || null, payFrequency: frequency };
 }
 
 function dividendRoundTo(value: number, digits: number): number | null {
@@ -3127,16 +3258,10 @@ export function dividendRow(chart: DividendsChart, tolerance?: number): Dividend
     if (a === null || b === null || b <= 0) return null;
     return dividendRoundTo((back === 1 ? a / b - 1 : Math.pow(a / b, 1 / back) - 1) * 100, 2);
   };
-  const cutoff = new Date(Date.parse(`${chart.asOf}T00:00:00Z`) - 365.25 * 86400000).toISOString().slice(0, 10);
-  let ttm = 0;
-  for (let i = 0; i < events.length; i += 1) {
-    const event = events[i];
-    if (event && event.date > cutoff && typeof event.amount === 'number' && Number.isFinite(event.amount) && event.amount > 0) ttm += event.amount;
-  }
   const history = dividendHistory(dividendAnnual(events, chart.asOf, listedYear), chart.asOf, tolerance);
-  const payments = dividendPayFrequency(events, chart.asOf, chart.firstDay);
+  const payments = dividendForward(events, chart.asOf, chart.firstDay, tolerance);
   return {
-    dividendRate: ttm > 0 ? dividendRoundTo(ttm, 4) : null,
+    dividendRate: payments.rate > 0 ? dividendRoundTo(payments.rate, 4) : null,
     dividendGrowth: growth(1), dividendGrowth3y: growth(3), dividendGrowth5y: growth(5),
     dividendStreak: history.dividendStreak, dividendCut10y: history.dividendCut10y,
     paymentsPerYear: payments.paymentsPerYear, payFrequency: payments.payFrequency,
