@@ -20,10 +20,10 @@ concurrency:
 
 jobs:
   fresh:
-    # A push/manual run deploys normally. A workflow_run deployment happens only when the data workflow succeeded AND
-    # committed something: a run the slot guard skipped, or one with no data change, leaves main at the commit it started
-    # on, so there is nothing new to deploy. A failed look at main deploys (a redeploy is cheaper than a stale site)
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    # A push/manual run deploys normally. A workflow_run deployment happens whenever the data workflow committed something,
+    # green or red (it commits what finished, every fund fully updated or fully kept): a run the slot guard skipped, one with
+    # no data change, or one that failed before its commit leaves main at the commit it started on, so there is nothing new
+    # to deploy. A failed look at main deploys (a redeploy is cheaper than a stale site)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
