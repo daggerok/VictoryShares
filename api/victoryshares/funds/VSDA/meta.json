@@ -65,15 +65,15 @@
  "returns": {
   "derivedFrom": "VCM published NAV performance series",
   "monthEnd": {
-   "asOfDate": "Oct 31 2026",
-   "mo1": 8.14,
-   "qtd": 2.81,
-   "ytd": 16.91,
-   "yr1": 19.72,
-   "yr3": 15.76,
-   "yr5": 8.15,
+   "asOfDate": "Nov 30 2026",
+   "mo1": 2.68,
+   "qtd": 4.85,
+   "ytd": 20.05,
+   "yr1": 19.44,
+   "yr3": 13.87,
+   "yr5": 9.28,
    "yr10": null,
-   "sinceInception": 11.73
+   "sinceInception": 11.93
   },
   "quarterEnd": {
    "asOfDate": "Sep 30 2026",
@@ -87,7 +87,7 @@
    "sinceInception": 10.92
   },
   "returnsBasis": "official VictoryShares (VCM) NAV returns from the published month-end performance table; cumulative 3-, 5- and 10-year total returns derived from the published annualized NAV returns; yields are issuer-published; Yahoo market-price history is not used for returns",
-  "performanceAsOf": "2026-10-31"
+  "performanceAsOf": "2026-11-30"
  },
  "distributions": {
   "frequency": "Monthly",
@@ -1233,12 +1233,12 @@
    "history/003.json"
   ],
   "pageSize": 1000,
-  "totalRows": 2424,
-  "asOfDate": "2026-12-07",
+  "totalRows": 2425,
+  "asOfDate": "2026-12-08",
   "source": "Yahoo Finance daily adjusted market-price chart (explicit period1/period2, interval 1d) + VCM PremiumDiscount API (NAV is not provided in the Yahoo price series)"
  },
  "holdingsCount": 77,
- "historyCount": 2424,
+ "historyCount": 2425,
  "distributionCount": 111,
  "netAssets": 232988780,
  "dividendYield": 2.71,

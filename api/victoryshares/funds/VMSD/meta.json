@@ -65,8 +65,8 @@
  "returns": {
   "derivedFrom": "VCM published NAV performance series",
   "monthEnd": {
-   "asOfDate": "Oct 31 2026",
-   "mo1": 1.67,
+   "asOfDate": "Nov 30 2026",
+   "mo1": 0.2,
    "qtd": null,
    "ytd": null,
    "yr1": null,

@@ -65,15 +65,15 @@
  "returns": {
   "derivedFrom": "VCM published NAV performance series",
   "monthEnd": {
-   "asOfDate": "Oct 31 2026",
-   "mo1": 2.19,
-   "qtd": -0.24,
-   "ytd": -0.91,
-   "yr1": -0.5,
-   "yr3": 6.86,
-   "yr5": 0.02,
+   "asOfDate": "Nov 30 2026",
+   "mo1": 0.08,
+   "qtd": -0.64,
+   "ytd": -0.83,
+   "yr1": -1.07,
+   "yr3": 4.72,
+   "yr5": 0.01,
    "yr10": null,
-   "sinceInception": -0.04
+   "sinceInception": -0.02
   },
   "quarterEnd": {
    "asOfDate": "Sep 30 2026",
@@ -87,7 +87,7 @@
    "sinceInception": -0.47
   },
   "returnsBasis": "official VictoryShares (VCM) NAV returns from the published month-end performance table; cumulative 3-, 5- and 10-year total returns derived from the published annualized NAV returns; yields are issuer-published; Yahoo market-price history is not used for returns",
-  "performanceAsOf": "2026-10-31"
+  "performanceAsOf": "2026-11-30"
  },
  "distributions": {
   "frequency": "Monthly",
