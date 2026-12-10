@@ -31,24 +31,24 @@
   "gross": 0.41
  },
  "nav": {
-  "display": "$60.76",
-  "value": 60.76,
-  "asOfDate": "Dec 08 2026",
-  "change": 0.07
+  "display": "$60.60",
+  "value": 60.6,
+  "asOfDate": "Dec 09 2026",
+  "change": -0.16
  },
  "marketPrice": {
-  "display": "$60.79",
-  "value": 60.7866,
-  "asOfDate": "Dec 08 2026"
+  "display": "$60.60",
+  "value": 60.5977,
+  "asOfDate": "Dec 09 2026"
  },
  "premiumDiscount": {
-  "display": "-0.00%",
-  "value": -0.0033
+  "display": "0.02%",
+  "value": 0.017
  },
  "aum": {
-  "display": "$164.06M",
-  "value": 164057331.4,
-  "asOfDate": "Dec 08 2026",
+  "display": "$163.62M",
+  "value": 163619250.83,
+  "asOfDate": "Dec 09 2026",
   "source": "VCM ETF catalog / Overview JSON"
  },
  "yields": {
@@ -1230,7 +1230,7 @@
  "holdingsCount": 63,
  "historyCount": 2378,
  "distributionCount": 110,
- "netAssets": 164057331.4,
+ "netAssets": 163619250.83,
  "dividendYield": 1.72,
  "secYield": 1.36
 }

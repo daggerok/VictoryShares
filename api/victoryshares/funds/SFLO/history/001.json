@@ -5212,9 +5212,16 @@
    "Date": "2026-12-09",
    "NAV": "",
    "Market Price": "38.60",
-   "Premium/Discount": "",
+   "Premium/Discount": "0.0710%",
    "Adj Close": "38.60"
+  },
+  {
+   "Date": "2026-12-10",
+   "NAV": "",
+   "Market Price": "38.25",
+   "Premium/Discount": "",
+   "Adj Close": "38.25"
   }
  ],
- "asOfDate": "2026-12-09"
+ "asOfDate": "2026-12-10"
 }
