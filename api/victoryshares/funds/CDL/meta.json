@@ -52,15 +52,15 @@
   "source": "VCM ETF catalog / Overview JSON"
  },
  "yields": {
-  "dividendYield": 3.47,
-  "dividendYieldText": "3.47%",
+  "dividendYield": 3.53,
+  "dividendYieldText": "3.53%",
   "dividendYieldBasis": "official-other",
-  "dividendYieldKind": "VCM published dividend yield as of Oct 31 2026",
+  "dividendYieldKind": "VCM published dividend yield as of Nov 30 2026",
   "distributionRate": null,
-  "secYield": 3.14,
-  "secYieldText": "3.14%",
-  "secYieldKind": "VCM 30-day SEC yield as of Oct 31 2026",
-  "unsubsidizedSecYield": 3.11
+  "secYield": 3.1,
+  "secYieldText": "3.10%",
+  "secYieldKind": "VCM 30-day SEC yield as of Nov 30 2026",
+  "unsubsidizedSecYield": 3.07
  },
  "returns": {
   "derivedFrom": "VCM published NAV performance series",
@@ -1463,7 +1463,7 @@
   ],
   "pageSize": 250,
   "totalRows": 102,
-  "asOfDate": "2026-12-09",
+  "asOfDate": "2026-12-10",
   "source": "VCM AllHoldings JSON"
  },
  "history": {
@@ -1481,6 +1481,6 @@
  "historyCount": 2874,
  "distributionCount": 135,
  "netAssets": 420538938.67,
- "dividendYield": 3.47,
- "secYield": 3.14
+ "dividendYield": 3.53,
+ "secYield": 3.1
 }

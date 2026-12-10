@@ -15,8 +15,8 @@
    "Name": "ZIMMER BIOMET HOLDINGS",
    "Ticker": "ZMH",
    "Identifier": "US98956P1021",
-   "Weight": "0.234655630000",
-   "Market Value": "960514.000000000000",
+   "Weight": "0.234023190000",
+   "Market Value": "958634.500000000000",
    "Shares Held": "8950.000000000000",
    "Asset Category": "COMMON STOCK",
    "Coupon": "0.000000000000",
@@ -26,13 +26,13 @@
    "Name": "ZOETIS INC",
    "Ticker": "ZTS",
    "Identifier": "US98978V1035",
-   "Weight": "0.180155330000",
-   "Market Value": "737428.380000000000",
+   "Weight": "0.178735870000",
+   "Market Value": "732159.780000000000",
    "Shares Held": "8781.000000000000",
    "Asset Category": "COMMON STOCK",
    "Coupon": "0.000000000000",
    "Maturity": "-"
   }
  ],
- "asOfDate": "2026-12-09"
+ "asOfDate": "2026-12-10"
 }

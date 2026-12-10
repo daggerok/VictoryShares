@@ -57,10 +57,10 @@
   "dividendYieldBasis": "indicated",
   "dividendYieldKind": "Indicated from the latest reported distribution per share x inferred payments per year / market price",
   "distributionRate": null,
-  "secYield": 5.59,
-  "secYieldText": "5.59%",
-  "secYieldKind": "VCM 30-day SEC yield as of Oct 31 2026",
-  "unsubsidizedSecYield": 5.54
+  "secYield": 5.6,
+  "secYieldText": "5.60%",
+  "secYieldKind": "VCM 30-day SEC yield as of Nov 30 2026",
+  "unsubsidizedSecYield": 5.55
  },
  "returns": {
   "derivedFrom": "VCM published NAV performance series",
@@ -715,7 +715,7 @@
   ],
   "pageSize": 250,
   "totalRows": 520,
-  "asOfDate": "2026-12-09",
+  "asOfDate": "2026-12-10",
   "source": "VCM AllHoldings JSON"
  },
  "history": {
@@ -733,5 +733,5 @@
  "distributionCount": 60,
  "netAssets": 146896389.89,
  "dividendYield": 4.35,
- "secYield": 5.59
+ "secYield": 5.6
 }

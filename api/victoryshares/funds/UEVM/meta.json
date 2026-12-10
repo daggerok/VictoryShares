@@ -52,15 +52,15 @@
   "source": "VCM ETF catalog / Overview JSON"
  },
  "yields": {
-  "dividendYield": 4.22,
-  "dividendYieldText": "4.22%",
+  "dividendYield": 4.16,
+  "dividendYieldText": "4.16%",
   "dividendYieldBasis": "official-other",
-  "dividendYieldKind": "VCM published dividend yield as of Oct 31 2026",
+  "dividendYieldKind": "VCM published dividend yield as of Nov 30 2026",
   "distributionRate": null,
-  "secYield": 5.23,
-  "secYieldText": "5.23%",
-  "secYieldKind": "VCM 30-day SEC yield as of Oct 31 2026",
-  "unsubsidizedSecYield": 5.23
+  "secYield": 5.36,
+  "secYieldText": "5.36%",
+  "secYieldKind": "VCM 30-day SEC yield as of Nov 30 2026",
+  "unsubsidizedSecYield": 5.3
  },
  "returns": {
   "derivedFrom": "VCM published NAV performance series",
@@ -809,11 +809,12 @@
  },
  "holdings": {
   "pages": [
-   "holdings/001.json"
+   "holdings/001.json",
+   "holdings/002.json"
   ],
   "pageSize": 250,
-  "totalRows": 194,
-  "asOfDate": "2026-12-09",
+  "totalRows": 260,
+  "asOfDate": "2026-12-10",
   "source": "VCM AllHoldings JSON"
  },
  "history": {
@@ -827,10 +828,10 @@
   "asOfDate": "2026-12-09",
   "source": "Yahoo Finance daily adjusted market-price chart (explicit period1/period2, interval 1d) + VCM PremiumDiscount API (NAV is not provided in the Yahoo price series)"
  },
- "holdingsCount": 194,
+ "holdingsCount": 260,
  "historyCount": 2291,
  "distributionCount": 70,
  "netAssets": 225356296.28,
- "dividendYield": 4.22,
- "secYield": 5.23
+ "dividendYield": 4.16,
+ "secYield": 5.36
 }

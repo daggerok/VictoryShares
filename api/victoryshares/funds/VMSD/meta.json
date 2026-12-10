@@ -57,10 +57,10 @@
   "dividendYieldBasis": null,
   "dividendYieldKind": null,
   "distributionRate": null,
-  "secYield": 2.44,
-  "secYieldText": "2.44%",
-  "secYieldKind": "VCM 30-day SEC yield as of Oct 31 2026",
-  "unsubsidizedSecYield": 1.97
+  "secYield": 3.39,
+  "secYieldText": "3.39%",
+  "secYieldKind": "VCM 30-day SEC yield as of Nov 30 2026",
+  "unsubsidizedSecYield": 2.9
  },
  "returns": {
   "derivedFrom": "VCM published NAV performance series",
@@ -123,7 +123,7 @@
   ],
   "pageSize": 250,
   "totalRows": 29,
-  "asOfDate": "2026-12-09",
+  "asOfDate": "2026-12-10",
   "source": "VCM AllHoldings JSON"
  },
  "history": {
@@ -131,14 +131,14 @@
    "history/001.json"
   ],
   "pageSize": 1000,
-  "totalRows": 54,
-  "asOfDate": "2026-12-08",
+  "totalRows": 55,
+  "asOfDate": "2026-12-09",
   "source": "Yahoo Finance daily adjusted market-price chart (explicit period1/period2, interval 1d) + VCM PremiumDiscount API (NAV is not provided in the Yahoo price series)"
  },
  "holdingsCount": 29,
- "historyCount": 54,
+ "historyCount": 55,
  "distributionCount": 1,
  "netAssets": 23403630.83,
  "dividendYield": null,
- "secYield": 2.44
+ "secYield": 3.39
 }
