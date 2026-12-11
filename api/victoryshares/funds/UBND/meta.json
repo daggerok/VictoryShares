@@ -52,8 +52,8 @@
   "source": "VCM ETF catalog / Overview JSON"
  },
  "yields": {
-  "dividendYield": 4.83,
-  "dividendYieldText": "4.83%",
+  "dividendYield": 9.74,
+  "dividendYieldText": "9.74%",
   "dividendYieldBasis": "indicated",
   "dividendYieldKind": "Indicated from the latest reported distribution per share x inferred payments per year / market price",
   "distributionRate": null,
@@ -91,7 +91,7 @@
  },
  "distributions": {
   "frequency": "Monthly",
-  "latestAmount": 0.084497,
+  "latestAmount": 0.170488,
   "asOfDate": "Nov 08 2021",
   "headers": [
    "Declared Date",
@@ -713,6 +713,16 @@
     "0.000000000000",
     "0.000000000000",
     "21.07"
+   ],
+   [
+    "12/10/2026",
+    "12/09/2026",
+    "12/11/2026",
+    "0.170488000000",
+    "0.000000000000",
+    "0.000000000000",
+    "0.000000000000",
+    "20.88"
    ]
   ],
   "source": "VCM Distributions API; API provides declared/record/payable dates, not an ex-date field"
@@ -744,8 +754,8 @@
  },
  "holdingsCount": 1642,
  "historyCount": 1302,
- "distributionCount": 61,
+ "distributionCount": 62,
  "netAssets": 2035852067.55,
- "dividendYield": 4.83,
+ "dividendYield": 9.74,
  "secYield": 5.46
 }

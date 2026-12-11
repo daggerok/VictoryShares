@@ -91,7 +91,7 @@
  },
  "distributions": {
   "frequency": "Monthly",
-  "latestAmount": 0.123816,
+  "latestAmount": 0.489939,
   "asOfDate": "Aug 18 2015",
   "headers": [
    "Declared Date",
@@ -1453,6 +1453,16 @@
     "0.000000000000",
     "0.000000000000",
     "80.17"
+   ],
+   [
+    "12/10/2026",
+    "12/09/2026",
+    "12/11/2026",
+    "0.489939000000",
+    "0.000000000000",
+    "0.000000000000",
+    "0.000000000000",
+    "78.25"
    ]
   ],
   "source": "VCM Distributions API; API provides declared/record/payable dates, not an ex-date field"
@@ -1479,7 +1489,7 @@
  },
  "holdingsCount": 102,
  "historyCount": 2875,
- "distributionCount": 135,
+ "distributionCount": 136,
  "netAssets": 418595107.96,
  "dividendYield": 3.53,
  "secYield": 3.1

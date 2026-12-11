@@ -52,10 +52,10 @@
   "source": "VCM ETF catalog / Overview JSON"
  },
  "yields": {
-  "dividendYield": null,
-  "dividendYieldText": null,
-  "dividendYieldBasis": null,
-  "dividendYieldKind": null,
+  "dividendYield": 4.12,
+  "dividendYieldText": "4.12%",
+  "dividendYieldBasis": "indicated",
+  "dividendYieldKind": "Indicated from the latest reported distribution per share x inferred payments per year / market price",
   "distributionRate": null,
   "secYield": 3.39,
   "secYieldText": "3.39%",
@@ -90,8 +90,8 @@
   "performanceAsOf": null
  },
  "distributions": {
-  "frequency": null,
-  "latestAmount": 0.084626,
+  "frequency": "Monthly",
+  "latestAmount": 0.086742,
   "asOfDate": "Nov 06 2026",
   "headers": [
    "Declared Date",
@@ -113,6 +113,16 @@
     "0.000000000000",
     "0.000000000000",
     "25.38"
+   ],
+   [
+    "12/10/2026",
+    "12/09/2026",
+    "12/11/2026",
+    "0.086742000000",
+    "0.000000000000",
+    "0.000000000000",
+    "0.000000000000",
+    "25.18"
    ]
   ],
   "source": "VCM Distributions API; API provides declared/record/payable dates, not an ex-date field"
@@ -131,14 +141,14 @@
    "history/001.json"
   ],
   "pageSize": 1000,
-  "totalRows": 55,
-  "asOfDate": "2026-12-09",
+  "totalRows": 56,
+  "asOfDate": "2026-12-10",
   "source": "Yahoo Finance daily adjusted market-price chart (explicit period1/period2, interval 1d) + VCM PremiumDiscount API (NAV is not provided in the Yahoo price series)"
  },
  "holdingsCount": 29,
- "historyCount": 55,
- "distributionCount": 1,
+ "historyCount": 56,
+ "distributionCount": 2,
  "netAssets": 23371618.14,
- "dividendYield": null,
+ "dividendYield": 4.12,
  "secYield": 3.39
 }
