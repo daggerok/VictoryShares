@@ -882,7 +882,7 @@ describe('pipeline 5', () => {
       expect(readFileSync(join(dir, 'funds', 'AAA', 'meta.json'), 'utf8')).not.toBe(meta);
       expect(metaOf(dir, 'AAA').nav.value).toBe(26);
       expect(chartUrls.some((url) => url.includes(`period1=${day(last) - 10 * DAY}&`))).toBe(true); // the last published day minus 10 days
-      expect(warned.filter((line) => line.startsWith('[ chart    ] AAA:'))).toHaveLength(1);
+      expect(warned.filter((line) => line.startsWith('[ chart     ] AAA:'))).toHaveLength(1);
       expect(warned[warned.length - 1]).toContain('kept the published history');
       expect(process.exitCode ?? 0).toBe(0);
 
