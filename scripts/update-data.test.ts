@@ -10,6 +10,7 @@ import {
   holdingTicker, parseHistoryRange, parseHoldings, parseIssuerClientConfig, parseNportFiling, parsePremiumDiscount, parseRange, parseSecCompanyNames, parseSecFundTickers,
   parseYahooChart, performanceDateIso, readConfig, resolveControls, returnsFromCatalog, rotateSelection, runUpdate, runtimeControls,
   priceRangeStart, candlePeriodStart, candlePeriodShift, useApiRoot, yahooChartUrl, yieldBasisOf,
+  cliFlags, CLI_FLAGS_HELP,
 } from './update-data';
 
 // ---------------------------------------------------------------------------
@@ -110,7 +111,9 @@ describe('controls', () => {
     expect([parseHistoryRange(undefined), parseHistoryRange('MAX'), parseHistoryRange('10y')]).toEqual(['max', 'max', '10y']);
     for (const bad of ['6mo', '3mo', '0y', '100y', '5', 'y', '1.5y', 'ytd']) expect(() => parseHistoryRange(bad)).toThrow('HISTORY_RANGE');
   });
+});
 
+describe('controls 3', () => {
   test('config file: keys equal CONTROL_NAMES and --help, values are strings, the scheduled path equals the defaults', async () => {
     const file = configFile();
     expect(Object.keys(file).sort()).toEqual([...CONTROL_NAMES].sort());
@@ -136,6 +139,7 @@ describe('controls', () => {
     expect([readConfig(resolveControls(configFile())).secUa, readConfig({ SEC_UA: '' }).secUa, readConfig({ SEC_UA: '   ' }).secUa]).toEqual(Array(3).fill(''));
     expect(readConfig({ SEC_UA: 'me me@x.test' }).secUa).toBe('me me@x.test');
   });
+  test('cli flags set their env vars', () => { expect(cliFlags(['-l', '3', '-p', '2']).env).toEqual({ MAX_FETCHES: '3', CONCURRENCY: '2' }); expect(CLI_FLAGS_HELP).toContain('--limit'); expect(CLI_FLAGS_HELP).toContain('for tests'); });
 });
 
 describe('controls 2', () => {

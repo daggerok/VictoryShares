@@ -149,6 +149,7 @@ The data schedule of the workflow: it starts every workday at 8:25, 10:15, 12:28
 ### Examples
 
 ```bash
+./scripts/update-data.ts -l 3   # for tests: 3 funds, same as MAX_FETCHES=3
 bun scripts/update-data.ts --help
 MAX_FETCHES=10 bun scripts/update-data.ts
 TICKERS="VFLO USTB UEVM" bun scripts/update-data.ts
