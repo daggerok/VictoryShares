@@ -2062,9 +2062,16 @@
    "Date": "2026-12-14",
    "NAV": "",
    "Market Price": "45.31",
-   "Premium/Discount": "",
+   "Premium/Discount": "-0.0375%",
    "Adj Close": "45.31"
+  },
+  {
+   "Date": "2026-12-15",
+   "NAV": "",
+   "Market Price": "45.26",
+   "Premium/Discount": "",
+   "Adj Close": "45.26"
   }
  ],
- "asOfDate": "2026-12-14"
+ "asOfDate": "2026-12-15"
 }
