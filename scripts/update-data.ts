@@ -120,6 +120,40 @@ function outputPrefixConsole(repo: string): void {
   });
 }
 if (typeof require !== 'undefined' && require.main === module && !process.argv.slice(2).some((arg) => ['-h', '--help', 'help'].includes(arg))) outputPrefixConsole(String(__dirname).split(/[\\/]/).slice(-2, -1)[0] ?? '');
+// <cli-flags> shared block of .claude/tools/etfs/etf-std/cli-flags.block.ts, applied by apply-block.ts: never edit it in one repo
+/** Flags of every updater (owner 2026-12-15): each flag is a short way to its env var and beats it */
+export const CLI_FLAGS_HELP = [
+  'Flags (each one sets its env var, a flag beats the env var):',
+  '  -h, --help            this help',
+  '  -l N, --limit N       for tests: at most N funds or stocks per run (MAX_FETCHES=N)',
+  '  -p N, --parallel N    N funds or stocks at the same time (CONCURRENCY=N)',
+].join('\n');
+/** Pure: -l N, --limit N, --limit=N, -lN -> MAX_FETCHES; -p N, --parallel N, --parallel=N, -pN -> CONCURRENCY; -h, --help,
+ *  help -> help. Every other argument is left to the updater. A missing or non-positive value is an error */
+export function cliFlags(argv: readonly string[]): { env: Record<string, string>; help: boolean; error: string | null } {
+  const env: Record<string, string> = {};
+  const names: Record<string, [string, string]> = { l: ['-l', 'MAX_FETCHES'], limit: ['-l', 'MAX_FETCHES'], p: ['-p', 'CONCURRENCY'], parallel: ['-p', 'CONCURRENCY'] };
+  let help = false;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '-h' || arg === '--help' || arg === 'help') { help = true; continue; }
+    const m = /^(?:-(l|p)(.*)|--(limit|parallel)(?:=(.*))?)$/.exec(arg);
+    if (!m) continue;
+    const name = names[m[1] ?? m[3] ?? ''];
+    const inline = m[1] ? m[2] : m[4];
+    const value = inline !== undefined && inline !== '' ? inline : m[3] !== undefined && m[4] !== undefined ? '' : argv[++i] ?? '';
+    if (!/^[1-9][0-9]*$/.test(value)) return { env, help, error: `${name[0]} needs a positive number, got '${value}'` };
+    env[name[1]] = value;
+  }
+  return { env, help, error: null };
+}
+if (typeof require !== 'undefined' && require.main === module) {
+  const cliFlagsRun = cliFlags(process.argv.slice(2));
+  if (cliFlagsRun.error) { console.error(`update-data: ${cliFlagsRun.error}`); process.exit(2); }
+  Object.assign(process.env, cliFlagsRun.env);
+  if (cliFlagsRun.help) console.log(CLI_FLAGS_HELP);
+}
+// </cli-flags>
 /** Names are the canonical environment knobs, not internal parser properties. */
 function outputConfigEntries(config: Record<string, any>): [string, string][] {
   const values = new Map<string, string>();
