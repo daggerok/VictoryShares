@@ -100,12 +100,23 @@ function outputNote(message: string): void { if (outputVerbose()) console.warn(m
  *  so a repo run alone prints the same columns as the workspace runs, where only `[hub]` comes in front (owner 2026-12-14).
  *  OUTPUT_REPO_WIDTH is the longest repo name of the hub updaters (Northern-Trust), etf-std blocks.test.ts keeps it so. */
 const OUTPUT_REPO_WIDTH = 14;
+/** Every line has the same columns after the repo column (owner 2026-12-14): a 13-wide tag (`[ 25/51     ]`, blank when the line has
+ *  none), TICKER (7), status (10), then the text. A word tag (`[ done      ]`, `[ catalog   ]`) is a status and moves into the
+ *  status column; counter lines and already blank-tagged lines pass unchanged. The hub and workspace scripts do the same (repo_column). */
+function outputColumns(line: string): string {
+  const tag = /^\[[^\]]*\]/.exec(line);
+  if (tag && tag[0].length === 13) {
+    if (/^\[ *\d+\/\d+ *\]$/.test(tag[0]) || /^\[ +\]$/.test(tag[0])) return line;
+    return `[${' '.repeat(11)}] ${' '.repeat(7)}${tag[0].slice(1, -1).trim().padEnd(10)}${line.slice(13).replace(/^ /, '')}`;
+  }
+  return `[${' '.repeat(11)}] ${' '.repeat(17)}${line}`;
+}
 function outputPrefixConsole(repo: string): void {
   const column = `[${repo.padEnd(OUTPUT_REPO_WIDTH)}] `;
   const format: (...args: any[]) => string = require('node:util').format;
   (['log', 'info', 'warn', 'error'] as const).forEach((level) => {
     const write = console[level].bind(console);
-    console[level] = (...args: any[]) => write(format(...args).split('\n').map((line) => (line ? column + line : column.trimEnd())).join('\n'));
+    console[level] = (...args: any[]) => write(format(...args).split('\n').map((line) => (line ? column + outputColumns(line) : column.trimEnd())).join('\n'));
   });
 }
 if (typeof require !== 'undefined' && require.main === module && !process.argv.slice(2).some((arg) => ['-h', '--help', 'help'].includes(arg))) outputPrefixConsole(String(__dirname).split(/[\\/]/).slice(-2, -1)[0] ?? '');
