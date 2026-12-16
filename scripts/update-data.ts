@@ -97,13 +97,13 @@ const outputClean = (value: unknown): string => String(value ?? 'null').replace(
 const outputVerbose = (): boolean => /^(1|true|yes|on)$/i.test((globalThis as any).process?.env?.VERBOSE ?? '');
 function outputNote(message: string): void { if (outputVerbose()) console.warn(message); }
 /** Presentation only: run as the main script (not for --help), every console line starts with the repo column, the name padded
- *  to OUTPUT_REPO_WIDTH and two spaces, no brackets (owner 2026-12-15), so a repo run alone prints the same columns as the
+ *  to OUTPUT_REPO_WIDTH and one space, no brackets (owner 2026-12-15, one space between columns 2026-12-16), so a repo run alone prints the same columns as the
  *  workspace runs, where only the aggregator columns come in front (owner 2026-12-14).
  *  OUTPUT_REPO_WIDTH is the longest repo name of the hub updaters (Northern-Trust), etf-std blocks.test.ts keeps it so. */
 const OUTPUT_REPO_WIDTH = 14;
 /** Every line has the same columns after the repo column (owner 2026-12-14), printed without brackets (owner 2026-12-15): the
- *  progress `n/N` (n right-aligned to 4, N left-aligned to 4, so the slash keeps its column; blank when the line has none) and two
- *  spaces, TICKER (7), status (10), then the text. The updater itself keeps its 13-wide tags (`[   25/51   ]`, `[ done      ]`,
+ *  progress `n/N` (n right-aligned to 4, N left-aligned to 4, so the slash keeps its column; blank when the line has none) and one
+ *  space, TICKER (7), status (10), then the text. The updater itself keeps its 13-wide tags (`[   25/51   ]`, `[ done      ]`,
  *  check-log-tags.ts); only here the brackets go: a word tag is a status and moves into the status column, a line without a tag
  *  gets blank columns. The hub and workspace scripts do the same for the lines a repo did not put in columns (repo_column). */
 function outputColumns(line: string): string {
@@ -111,13 +111,13 @@ function outputColumns(line: string): string {
   if (tag && tag[0].length === 13) {
     const inner = tag[0].slice(1, -1).trim(), rest = line.slice(13).replace(/^ /, '');
     const count = /^(\d+)\/(\d+)$/.exec(inner);
-    if (count) return `${count[1].padStart(4)}/${count[2].padEnd(4)}  ${rest}`;
-    return `${' '.repeat(11)}${inner ? `${' '.repeat(7)}${inner.padEnd(10)}` : ''}${rest}`;
+    if (count) return `${count[1].padStart(4)}/${count[2].padEnd(4)} ${rest}`;
+    return `${' '.repeat(10)}${inner ? `${' '.repeat(7)}${inner.padEnd(10)}` : ''}${rest}`;
   }
-  return `${' '.repeat(28)}${line}`;
+  return `${' '.repeat(27)}${line}`;
 }
 function outputPrefixConsole(repo: string): void {
-  const column = `${repo.padEnd(OUTPUT_REPO_WIDTH)}  `;
+  const column = `${repo.padEnd(OUTPUT_REPO_WIDTH)} `;
   const format: (...args: any[]) => string = require('node:util').format;
   (['log', 'info', 'warn', 'error'] as const).forEach((level) => {
     const write = console[level].bind(console);
