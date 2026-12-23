@@ -559,3 +559,12 @@ textarea.ui-input{height:auto;padding:.5rem .75rem;line-height:1.4}
 .ui-chip:has(>.ui-switch:first-child){padding-left:.4375rem}
 @media (prefers-reduced-motion:reduce){.ui-switch,.ui-switch::before{transition:none}}
 /* ui-std switch: end */
+
+/* ui-std tooltip-cursor: start (ui-std tooltip-cursor.css, ported by tooltip-cursor.ts; owner 2026-12-22: a tooltip shows the ? cursor, everywhere) */
+/* One rule for every tooltip, never a class on each use: a native `title`, the same text moved to `data-tip` by the app's own tooltip, an SVG mark with a
+   <title>. A clickable control keeps the pointer, its click comes first. In the base layer: a cursor rule or utility on an element still wins */
+@layer base {
+  :where(button:not(:disabled), [role=button], a[href], select, summary) { cursor: pointer; }
+  :where([title]:not([title=""]), [data-tip]:not([data-tip=""]), svg *:has(> title)):where(:not(a, button, input, select, textarea, label, summary, [role=button], [role=option], [role^=menuitem], .cursor-pointer, a *, button *, label *, summary *, [role=button] *, [role=option] *, [role^=menuitem] *, .cursor-pointer *)) { cursor: help; }
+}
+/* ui-std tooltip-cursor: end */
