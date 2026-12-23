@@ -6145,7 +6145,49 @@
    "Market Price": "76.71",
    "Premium/Discount": "-0.0018%",
    "Adj Close": "76.71"
+  },
+  {
+   "Date": "2026-12-15",
+   "NAV": "",
+   "Market Price": "75.49",
+   "Premium/Discount": "-0.0272%",
+   "Adj Close": "75.49"
+  },
+  {
+   "Date": "2026-12-16",
+   "NAV": "",
+   "Market Price": "75.39",
+   "Premium/Discount": "-0.0299%",
+   "Adj Close": "75.38"
+  },
+  {
+   "Date": "2026-12-17",
+   "NAV": "",
+   "Market Price": "76.24",
+   "Premium/Discount": "0.0250%",
+   "Adj Close": "76.24"
+  },
+  {
+   "Date": "2026-12-18",
+   "NAV": "",
+   "Market Price": "77.08",
+   "Premium/Discount": "0.0112%",
+   "Adj Close": "77.08"
+  },
+  {
+   "Date": "2026-12-21",
+   "NAV": "",
+   "Market Price": "77.11",
+   "Premium/Discount": "-0.0206%",
+   "Adj Close": "77.11"
+  },
+  {
+   "Date": "2026-12-22",
+   "NAV": "",
+   "Market Price": "77.66",
+   "Premium/Discount": "",
+   "Adj Close": "77.66"
   }
  ],
- "asOfDate": "2026-12-14"
+ "asOfDate": "2026-12-22"
 }
