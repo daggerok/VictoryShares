@@ -6161,12 +6161,12 @@
    "Adj Close": "49.36"
   },
   {
-   "Date": "2026-12-23",
+   "Date": "2026-12-22",
    "NAV": "",
-   "Market Price": "49.47",
-   "Premium/Discount": "",
-   "Adj Close": "49.47"
+   "Market Price": "49.21",
+   "Premium/Discount": "0.0047%",
+   "Adj Close": "49.21"
   }
  ],
- "asOfDate": "2026-12-23"
+ "asOfDate": "2026-12-22"
 }

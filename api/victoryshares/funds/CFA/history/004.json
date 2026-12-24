@@ -967,12 +967,12 @@
    "Adj Close": "98.93"
   },
   {
-   "Date": "2026-12-23",
+   "Date": "2026-12-22",
    "NAV": "",
-   "Market Price": "99.68",
-   "Premium/Discount": "",
-   "Adj Close": "99.68"
+   "Market Price": "99.11",
+   "Premium/Discount": "-0.0011%",
+   "Adj Close": "99.11"
   }
  ],
- "asOfDate": "2026-12-23"
+ "asOfDate": "2026-12-22"
 }

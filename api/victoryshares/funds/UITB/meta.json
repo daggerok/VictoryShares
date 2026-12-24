@@ -1218,7 +1218,7 @@
   ],
   "pageSize": 1000,
   "totalRows": 2300,
-  "asOfDate": "2026-12-23",
+  "asOfDate": "2026-12-22",
   "source": "Yahoo Finance daily adjusted market-price chart (explicit period1/period2, interval 1d) + VCM PremiumDiscount API (NAV is not provided in the Yahoo price series)"
  },
  "holdingsCount": 1246,
