@@ -21,7 +21,14 @@
  *      commit goes on top. Only when the local HEAD was the remote tip; pushed with --force-with-lease on the tip seen.
  *      A commit that is not a data commit ends the row and is never rewritten
  *   4. push; a refused push (main moved) drops the squash (nothing is rewritten), rebases the data commit onto the new
- *      tip (fresh data wins a conflict) and retries, 4 attempts in all
+ *      tip (fresh data wins a conflict) and retries, 4 attempts in all. Only commits that were never on the remote are
+ *      replayed: after a squash by another run the old data commits are gone from main, replaying them would bring the old
+ *      data (in a shallow clone the old code too) back
+ *   5. after every rebase the merged files are checked again: a JSON file both sides changed must still parse, and the
+ *      `recheck` of the caller (scores-core: the check of the whole repo) must pass. Else nothing is pushed, exit 1
+ *
+ * A local commit that was never on the remote and is not a `chore(data):` commit stops the run before the commit: the push
+ * would publish it without a pull request (`--no-push` still commits).
  *
  * Our clock fields (not data): generatedAt, catalogReadAt, savedAt, any key matching
  * ^(generated|fetched|saved|checked|read|built)At$ or ending in ReadAt, plus `--volatile a,b`. Issuer and market dates
@@ -43,7 +50,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { isAbsolute, join, relative } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 
 /** Subjects of the data commits (the data workflows and the local runner write only these). */
 export const DATA_SUBJECT_PREFIX = 'chore(data):';
@@ -149,8 +156,10 @@ export interface DataCommitOptions {
   push: boolean;
   skipCi: boolean;
   log: (line: string) => void;
-  /** tests only: runs right before the first push (lets a test move the remote between the look and the push) */
-  beforePush?: () => void;
+  /** the errors of the data as they are on disk; asked again after every rebase, any error = nothing is pushed */
+  recheck?: () => string[];
+  /** tests only: runs right before every push, attempt 1 to 4 (lets a test move the remote between the look and the push) */
+  beforePush?: (attempt: number) => void;
 }
 
 export interface DataCommitResult {
@@ -188,6 +197,37 @@ function authArgs(): string[] {
 
 const nulList = (text: string): string[] => text.split('\0').filter(Boolean);
 const short = (sha: string) => sha.slice(0, 8);
+
+/**
+ * The commits of HEAD that were never on the remote branch, newest first: not reachable from the remote-tracking ref nor from
+ * any earlier tip of it (its reflog), so a pushed data commit that a squash took off the branch is not one of them.
+ */
+export function neverPushed(cwd: string, trackingRef: string): { hash: string; subject: string }[] {
+  if (!git(cwd, ['rev-parse', '-q', '--verify', trackingRef]).ok) throw new Error(`${trackingRef} is missing, cannot tell what was pushed: run git fetch first`);
+  const seen = git(cwd, ['reflog', 'show', '-n', '500', '--format=%H', trackingRef]);
+  const known = seen.ok ? seen.out.split('\n') : [];
+  // git clone writes no reflog entry, so the tip it cloned is only the "old" side of the first entry: read from the log file
+  const file = resolve(cwd, must(cwd, ['rev-parse', '--git-path', `logs/${trackingRef}`]));
+  if (existsSync(file)) known.push(readFileSync(file, 'utf8').slice(0, 40));
+  const tips = known.filter((h, i) => /^[0-9a-f]{40}$/.test(h) && !/^0+$/.test(h) && known.indexOf(h) === i);
+  const lines = must(cwd, ['log', '--topo-order', '--ignore-missing', '--format=%H %s', 'HEAD', '--not', trackingRef, ...tips]).split('\n').filter(Boolean);
+  return lines.map((l) => ({ hash: l.slice(0, l.indexOf(' ')), subject: l.slice(l.indexOf(' ') + 1) }));
+}
+
+/** JSON files changed on both sides of a rebase (`base`..`onto` and `onto`..HEAD) that no longer parse after the line merge. */
+function brokenJson(cwd: string, base: string, onto: string): string[] {
+  const names = (from: string, to: string) => nulList(git(cwd, ['diff', '--name-only', '-z', '--no-renames', from, to]).bytes.toString('utf8'));
+  const theirs = new Set(names(base, onto));
+  return names(onto, 'HEAD').filter((file) => {
+    if (!theirs.has(file) || !file.toLowerCase().endsWith('.json') || !existsSync(join(cwd, file))) return false;
+    try {
+      JSON.parse(readFileSync(join(cwd, file), 'utf8'));
+      return false;
+    } catch {
+      return true;
+    }
+  }).map((file) => `${file} is not valid JSON`);
+}
 
 /** Look at the row of data commits at the remote tip: squash or not, and on which base. */
 function lookAtTip(o: DataCommitOptions, head: string): { squash: boolean; why: string; run: number; tip?: string; base?: string } {
@@ -264,6 +304,19 @@ export function dataCommit(o: DataCommitOptions): DataCommitResult {
   }
   o.log(`data change: ${changed.length} file(s) in ${paths.join(' ')}`);
 
+  // what a refused push replays: the commits after `base`, none of them was ever on the remote. Read before anything is fetched
+  const tracking = `refs/remotes/${o.remote}/${o.branch}`;
+  let base = head;
+  if (o.push) {
+    const local = neverPushed(o.cwd, tracking);
+    const code = local.filter((c) => !isDataSubject(c.subject));
+    if (code.length) {
+      throw new Error(`${o.branch} has ${code.length} local commit(s) that are not data commits, the push would publish them without a pull request: `
+        + `${code.slice(0, 3).map((c) => `${short(c.hash)} ${c.subject}`).join(', ')}. Nothing committed: move them to a branch first`);
+    }
+    if (local.length) base = must(o.cwd, ['rev-parse', `${local[local.length - 1].hash}^`]);
+  }
+
   // 2 and 3: the squash decision is taken on the remote tip as it was BEFORE our commit
   const look = lookAtTip(o, head);
   o.log(`squash: ${look.squash ? `yes, ${look.why}` : `no, ${look.why}`}`);
@@ -287,15 +340,15 @@ export function dataCommit(o: DataCommitOptions): DataCommitResult {
     squashed = true;
     o.log(`squash: ${look.run} data commits ${short(look.tip)}..${short(look.base)} are now ${short(squash)} ${squashSubject(look.run)}`);
   }
-  o.beforePush?.();
   for (let attempt = 1; attempt <= 4; attempt++) {
+    o.beforePush?.(attempt);
     const args = squashed
       ? ['push', '-q', `--force-with-lease=refs/heads/${o.branch}:${look.tip}`, o.remote, `HEAD:refs/heads/${o.branch}`]
       : ['push', '-q', o.remote, `HEAD:refs/heads/${o.branch}`];
     const pushed = git(o.cwd, args, true);
     if (pushed.ok) {
       const commit = must(o.cwd, ['rev-parse', 'HEAD']);
-      must(o.cwd, ['update-ref', `refs/remotes/${o.remote}/${o.branch}`, commit]);
+      must(o.cwd, ['update-ref', tracking, commit]);
       o.log(`pushed ${short(commit)} to ${o.remote}/${o.branch}${squashed ? ' (with the squash, --force-with-lease)' : ''}`);
       return { state: 'pushed', putBack, changed, squashed, squashCount: squashed ? look.run : 0, squashWhy: look.why, commit };
     }
@@ -307,14 +360,24 @@ export function dataCommit(o: DataCommitOptions): DataCommitResult {
     } else {
       o.log(`push rejected: rebasing onto ${o.remote}/${o.branch} (attempt ${attempt})`);
     }
-    const fetched = git(o.cwd, ['fetch', '-q', o.remote, `+refs/heads/${o.branch}:refs/remotes/${o.remote}/${o.branch}`], true);
+    const fetched = git(o.cwd, ['fetch', '-q', o.remote, `+refs/heads/${o.branch}:${tracking}`], true);
     if (!fetched.ok) throw new Error(`git fetch failed: ${fetched.err}`);
-    // fresh data wins a conflict (-X theirs = the commit being replayed); other dirty files are stashed around the rebase
-    const rebased = git(o.cwd, ['rebase', '-q', '--autostash', '-X', 'theirs', `refs/remotes/${o.remote}/${o.branch}`]);
+    const onto = must(o.cwd, ['rev-parse', tracking]);
+    const before = must(o.cwd, ['rev-parse', 'HEAD']);
+    // only our own commits (base..HEAD) are replayed, never the ones a squash took off the branch. Fresh data wins a conflict
+    // (-X theirs = the commit being replayed); other dirty files are stashed around the rebase
+    const rebased = git(o.cwd, ['rebase', '-q', '--autostash', '-X', 'theirs', '--onto', onto, base]);
     if (!rebased.ok) {
       git(o.cwd, ['rebase', '--abort']);
       throw new Error(`rebase onto ${o.remote}/${o.branch} failed, the data commit stays local: ${rebased.err.split('\n')[0]}`);
     }
+    // two runs were merged line by line: what was checked before the commit is not what would be pushed now
+    const errors = [...brokenJson(o.cwd, base, onto), ...(o.recheck?.() ?? [])];
+    if (errors.length) {
+      git(o.cwd, ['reset', '-q', '--keep', before]);
+      throw new Error(`the data merged with ${o.remote}/${o.branch} fail the check (${errors.length} error(s): ${errors.slice(0, 3).join('; ')}): nothing pushed, the data commit stays local, run the update again`);
+    }
+    base = onto;
   }
   throw new Error('push failed 4 times, the data commit stays local');
 }
