@@ -52,10 +52,10 @@
   "source": "VCM ETF catalog / Overview JSON"
  },
  "yields": {
-  "dividendYield": 8.99,
-  "dividendYieldText": "8.99%",
+  "dividendYield": 4.47,
+  "dividendYieldText": "4.47%",
   "dividendYieldBasis": "indicated",
-  "dividendYieldKind": "Indicated from the latest reported distribution per share x inferred payments per year / market price",
+  "dividendYieldKind": "indicated yield computed by the updater: regular distributions of a year / last close (special and old distributions left out)",
   "distributionRate": null,
   "secYield": 5.6,
   "secYieldText": "5.60%",
@@ -734,14 +734,14 @@
    "history/002.json"
   ],
   "pageSize": 1000,
-  "totalRows": 1310,
-  "asOfDate": "2026-12-22",
+  "totalRows": 1311,
+  "asOfDate": "2026-12-23",
   "source": "Yahoo Finance daily adjusted market-price chart (explicit period1/period2, interval 1d) + VCM PremiumDiscount API (NAV is not provided in the Yahoo price series)"
  },
  "holdingsCount": 519,
- "historyCount": 1310,
+ "historyCount": 1311,
  "distributionCount": 61,
  "netAssets": 145870078,
- "dividendYield": 8.99,
+ "dividendYield": 4.47,
  "secYield": 5.6
 }
