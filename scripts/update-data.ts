@@ -3562,8 +3562,15 @@ export function dividendSetIndicated(target: unknown, value: number | null, offi
   for (let i = 0; i < flags.length; i += 1) if (item[flags[i]] === true) item[flags[i]] = false;
 }
 
-/** Fresh meta.json objects that dividendHeldMeta kept back from the fund loop's write, by file URL; dividendWriteIndicated uses them up */
-const dividendHeld: Record<string, Record<string, unknown>> = {};
+/**
+ * Fresh meta.json objects that dividendHeldMeta kept back from the fund loop's write, by file URL; dividendWriteIndicated uses them
+ * up. Kept on the function itself: a top-level const would not exist yet while the `await main()` above this block runs
+ */
+function dividendHeld(): Record<string, Record<string, unknown>> {
+  const store = dividendHeld as unknown as { files?: Record<string, Record<string, unknown>> };
+  if (!store.files) store.files = {};
+  return store.files;
+}
 
 /** Sorted JSON of a meta.json without its time stamps: equal texts mean the same published content */
 function dividendMetaText(value: unknown): string {
@@ -3593,7 +3600,7 @@ export async function dividendHeldMeta<T>(file: URL | string, meta: T): Promise<
   const fs = await import('node:fs/promises');
   const { pathToFileURL } = await import('node:url');
   const url = file instanceof URL ? file : pathToFileURL(file);
-  delete dividendHeld[url.href];
+  delete dividendHeld()[url.href];
   let published: Record<string, unknown> | null = null;
   try { published = JSON.parse(await fs.readFile(url, 'utf8')); } catch (_) { published = null; }
   if (!published || typeof published !== 'object' || Array.isArray(published)) return meta;
@@ -3611,7 +3618,7 @@ export async function dividendHeldMeta<T>(file: URL | string, meta: T): Promise<
         const settled = JSON.parse(JSON.stringify(meta)) as Record<string, unknown>;
         dividendSetMeta(settled, value, k === 1);
         if (dividendMetaText(settled) !== text) continue;
-        dividendHeld[url.href] = JSON.parse(JSON.stringify(meta)) as Record<string, unknown>;
+        dividendHeld()[url.href] = JSON.parse(JSON.stringify(meta)) as Record<string, unknown>;
         return published as unknown as T;
       }
     }
@@ -3633,8 +3640,8 @@ export async function dividendWriteIndicated(feedRoot: URL | string, dataFile: s
   let meta: Record<string, unknown> | null = null;
   try { meta = text ? JSON.parse(text) : null; } catch (_) { meta = null; }
   if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return false;
-  const held = dividendHeld[file.href];
-  delete dividendHeld[file.href];
+  const held = dividendHeld()[file.href];
+  delete dividendHeld()[file.href];
   const published = held ? dividendMetaText(meta) : '';
   if (held) meta = held;
   dividendSetMeta(meta, value, official);
