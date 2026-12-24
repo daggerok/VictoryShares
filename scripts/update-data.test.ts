@@ -690,8 +690,9 @@ describe('pipeline 2', () => {
     await runUpdate(controlsFor());
     const metrics = indexOf(dir).funds[0].metrics;
     expect([metrics.secYield, metrics.secYieldText]).toEqual([null, null]);
-    // the declared yield is gone (honest null); the value is re-derived from the fresh distributions, never copied from the old file
-    expect([metrics.dividendYield, metrics.dividendYieldBasis]).toEqual([4.8, 'indicated']);
+    // the declared yield is gone (honest null); the value is computed anew (dividendRate / last close), never copied from the old file
+    expect([metrics.dividendYield, metrics.dividendYieldBasis]).toEqual([0.89, 'indicated']);
+    expect([metrics.dividendRate, Number((metrics.dividendRate / metrics.range52wClose * 100).toFixed(2))]).toEqual([0.25, 0.89]);
   });
 });
 
