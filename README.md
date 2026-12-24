@@ -71,7 +71,7 @@ The updater uses issuer-published NAV performance values for month-end and quart
   | Code | Meaning for VictoryShares |
   | --- | --- |
   | `official-other` | VCM `dividend_yield_percentage` (catalog or Yields API); VCM does not state the definition |
-  | `indicated` | updater estimate: latest distribution x payments per year (from the frequency) / market price, used when VCM publishes no yield |
+  | `indicated` | updater estimate: regular distributions of a year / last close, used when VCM publishes no yield |
   | `official-trailing-12m`, `official-distribution-rate`, `computed-trailing-12m` | part of the standard code set, not used by this brand |
 
 - Swing metrics (shared `swing` block, the formulas of the Stocks feed) from the Yahoo Finance daily closes since listing (chart API, split-adjusted, not dividend-adjusted; the published NAV and market price history is not split-adjusted), with the last close as the price. Read for every fund the run updates; a failed chart, or one that starts more than 31 days after the published history, keeps the published values; `null` (never `0`) when the history is too short:
