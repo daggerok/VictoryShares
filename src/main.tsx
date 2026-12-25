@@ -281,7 +281,7 @@ const metaInFlight: Map<string, Promise<any>> = new Map();
 const holdingsChains: Map<string, Promise<void>> = new Map();
 const holdingsComplete = new Set<string>();
 const holdingsInFlight = new Set<string>();
-const holdingsFailed = new Set<string>(); // fetch failed: not complete, retried after the fund is selected again
+const holdingsFailed = new Set<string>(); // fetch failed: not complete, loaded again by Retry on the Watchlist or when the fund is selected again
 const metaFailures = new Set<string>();
 let watchlistChunkSig = '';
 let watchlistRenderedCount = 0;
@@ -558,14 +558,15 @@ function parseMagnitude(raw: string): Magnitude | null {
   let negative = false;
   const paren = /^\((.*)\)$/.exec(text);
   if (paren) { negative = true; text = paren[1].trim(); }
-  const m = /^([+-]?)\s*([$€£¥]?)\s*([+-]?)\s*(\d[\d,]*(?:\.\d*)?|\.\d+)\s*([kmbtKMBT])?\s*(%|pp|bp|x)?$/.exec(text);
+  // scientific notation has one digit before the point and a short exponent, so a CUSIP such as 03783E100 stays text
+  const m = /^([+-]?)\s*([$€£¥]?)\s*([+-]?)\s*(?:(\d(?:\.\d+)?)e([+-]?\d{1,2})|(\d[\d,]*(?:\.\d*)?|\.\d+)\s*([kmbt])?)\s*(%|pp|bp|x)?$/i.exec(text);
   if (!m) return null;
   if (m[1] === '-' || m[3] === '-') negative = !negative;
-  const digits = m[4].replace(/,/g, '');
-  const scale = m[5] ? MAGNITUDES[m[5].toLowerCase()] : 1;
-  const value = Number(digits) * scale;
+  const digits = m[4] ?? m[6].replace(/,/g, '');
+  const scale = m[5] ? 10 ** Number(m[5]) : m[7] ? MAGNITUDES[m[7].toLowerCase()] : 1;
+  const value = m[5] ? Number(`${digits}e${m[5]}`) : Number(digits) * scale;
   if (!Number.isFinite(value)) return null;
-  return { value: negative ? -value : value, decimals: digits.includes('.') ? digits.length - digits.indexOf('.') - 1 : 0, scale, percent: m[6] === '%', currency: m[2] !== '' };
+  return { value: negative ? -value : value, decimals: digits.includes('.') ? digits.length - digits.indexOf('.') - 1 : 0, scale, percent: m[8] === '%', currency: m[2] !== '' };
 }
 
 /** The sortable and filterable number behind a cell text for its column type; NaN when there is none. */
@@ -608,10 +609,24 @@ function detectColType(samples: string[]): ColType {
 
 // ---- filter expressions ---------------------------------------------------------
 
+/**
+ * A comma inside a number of a numeric column, 1,000 or $1,234.50, is part of it, not an OR: one to three digits before, three after.
+ * `5, 100` with a space is still 5 or 100, and `10..50,100..200` two ranges
+ */
+function isThousandsComma(before: string, rest: string): boolean {
+  if (!/(^|\.\.|[^\d.,])[1-9]\d{0,2}(,\d{3})*$/.test(before) || !/^,\d{3}(?!\d)/.test(rest)) return false;
+  return !(before.includes('..') && /^[\d,.]*?\.\./.test(rest));
+}
+
 type FilterToken = { op: string; text: string; neg: boolean; quoted: boolean; regex: boolean; flags: string };
 
-/** Splits an expression into AND tokens grouped by commas (OR groups); quotes keep spaces, !/>= prefixes may precede a quote. */
-function tokenizeFilter(input: string): FilterToken[][] {
+/**
+ * Splits an expression into AND tokens grouped by commas (OR groups); quotes keep spaces, !/>= prefixes may precede a quote.
+ * A bare and or && is a space (AND), a bare or or || a comma (OR), any case (owner 2026-12-08: "instead of ' ' just
+ * space ' and ' or ' && ' and instead of ', ' just ' or ' or ' || '"); quoted ("or") they are the words themselves
+ */
+function tokenizeFilter(input: string, type: ColType = 'string'): FilterToken[][] {
+  const numeric = type === 'number' || type === 'percent' || type === 'currency';
   const groups: FilterToken[][] = [[]];
   let i = 0;
   const length = input.length;
@@ -644,7 +659,7 @@ function tokenizeFilter(input: string): FilterToken[][] {
       }
     }
     if (!quoted && !regex) {
-      while (i < length && input[i] !== ' ' && input[i] !== '\t' && input[i] !== ',') { text += input[i]; i += 1; }
+      while (i < length && input[i] !== ' ' && input[i] !== '\t' && (input[i] !== ',' || numeric && isThousandsComma(text, input.slice(i)))) { text += input[i]; i += 1; }
     }
     const word = !neg && prefix === '' && !quoted && !regex ? text.toLowerCase() : '';
     if (word === 'and' || word === '&&') continue;
@@ -667,6 +682,25 @@ function startOfUtcDay(ms: number): number {
   return Math.floor(ms / FILTER_DAY_MS) * FILTER_DAY_MS;
 }
 
+/**
+ * The wall clock of the browser as UTC milliseconds, the way a written date or time is read: at 20:30 in New York the
+ * words today, yesterday and now mean the New York day and hour, not the UTC ones (already tomorrow there)
+ */
+function wallClockNow(at: Date = new Date()): number {
+  return at.getTime() - at.getTimezoneOffset() * 60000;
+}
+
+/** A UTC midnight moved by whole months; a day the month does not have is its last day (March 31 minus 1 month is February 28). */
+function shiftMonths(ms: number, months: number): number {
+  const date = new Date(ms);
+  const day = date.getUTCDate();
+  date.setUTCDate(1);
+  date.setUTCMonth(date.getUTCMonth() + months);
+  const lastDay = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+  date.setUTCDate(Math.min(day, lastDay));
+  return date.getTime();
+}
+
 /** A written date or time as the half-open interval [lo, hi) it denotes (2024 is the whole year); null when it is not valid for the column type. */
 function temporalInterval(text: string, type: ColType, now: number): Interval | null {
   const word = text.trim().toLowerCase();
@@ -684,12 +718,8 @@ function temporalInterval(text: string, type: ColType, now: number): Interval | 
   const relative = /^([+-]?)(\d+)\s*([dwmy])$/.exec(word);
   if (relative) {
     const amount = (relative[1] === '-' ? -1 : 1) * Number(relative[2]);
-    const base = new Date(today);
-    if (relative[3] === 'd') base.setUTCDate(base.getUTCDate() + amount);
-    else if (relative[3] === 'w') base.setUTCDate(base.getUTCDate() + amount * 7);
-    else if (relative[3] === 'm') base.setUTCMonth(base.getUTCMonth() + amount);
-    else base.setUTCFullYear(base.getUTCFullYear() + amount);
-    const lo = base.getTime();
+    const unit = relative[3];
+    const lo = unit === 'd' ? today + amount * FILTER_DAY_MS : unit === 'w' ? today + amount * 7 * FILTER_DAY_MS : shiftMonths(today, unit === 'm' ? amount : amount * 12);
     return { lo, hi: lo + FILTER_DAY_MS };
   }
   let m = /^(\d{4})$/.exec(word);
@@ -725,7 +755,8 @@ function compileCondition(token: FilterToken, type: ColType, now: number): Condi
   if (!token.quoted && !token.regex && token.op === '' && text === '?') return { kind: 'empty', neg: token.neg };
   if (type === 'string') {
     if (token.regex) {
-      try { return { kind: 'text', mode: 'regex', value: text, re: new RegExp(text, token.flags === '' ? 'i' : token.flags), neg: token.neg }; } catch { return `invalid regular expression /${text}/`; }
+      const flags = token.flags.replace(/[gy]/g, ''); // g and y keep a position between cells and skip matches
+      try { return { kind: 'text', mode: 'regex', value: text, re: new RegExp(text, flags === '' ? 'i' : flags), neg: token.neg }; } catch { return `invalid regular expression /${text}/`; }
     }
     const lower = text.toLowerCase();
     if (token.op === '=' || token.op === '==') return { kind: 'text', mode: 'exact', value: lower, re: null, neg: token.neg };
@@ -796,9 +827,9 @@ function evalCondition(condition: Condition, type: ColType, num: number, text: s
 }
 
 /** Compiles a filter expression for a column type. `text` passed to test() must be lower-case; `num` is NaN when unavailable. Null for an empty expression. */
-function compileFilter(input: string, type: ColType, now: number = Date.now()): CompiledFilter | null {
+function compileFilter(input: string, type: ColType, now: number = wallClockNow()): CompiledFilter | null {
   if (input.trim() === '') return null;
-  const groups = tokenizeFilter(input);
+  const groups = tokenizeFilter(input, type);
   if (!groups.length) return null;
   const compiled: Condition[][] = [];
   for (const group of groups) {
@@ -882,7 +913,7 @@ function typeOverrideFor(scope: string, key: string): ColType | undefined {
 
 /** Signature of a scope's filters and type overrides, for the memoized views. */
 function columnFilterSig(scope: string): string {
-  return JSON.stringify([columnFilterState.filters[scope] || {}, columnFilterState.typeOverrides[scope] || {}, Math.floor(Date.now() / 86400000)]);
+  return JSON.stringify([columnFilterState.filters[scope] || {}, columnFilterState.typeOverrides[scope] || {}, startOfUtcDay(wallClockNow())]);
 }
 
 /**
@@ -2214,7 +2245,7 @@ function toCsv(rows: string[][]): string {
 }
 
 function exportFileName(scope: string, extension: string): string {
-  const stamp = new Date().toISOString().slice(0, 10);
+  const stamp = new Date(wallClockNow()).toISOString().slice(0, 10); // the day of the browser clock
   return `victoryshares-${scope.toLowerCase().replace(/\s+/g, '-')}-${stamp}.${extension}`;
 }
 
@@ -3672,6 +3703,48 @@ function watchlistRowHtml(row: WatchlistRow, index: number): string {
     `;
 }
 
+// ---- ui-std watchlist-notes: start ----
+const OLD_HOLDINGS_DAYS = 10; // daily holdings are never this old, those of SEC reports are 60 to 240 days
+const NAMED_FUNDS = 5;
+
+/** Selected funds whose holdings are older than OLD_HOLDINGS_DAYS, the oldest first. */
+function oldHoldings(): Array<{ ticker: string; day: number }> {
+  const limit = startOfUtcDay(wallClockNow()) - OLD_HOLDINGS_DAYS * FILTER_DAY_MS;
+  return Array.from(state.selected).sort().map(ticker => {
+    const meta = fundMetaCache.get(ticker);
+    return { ticker, day: parseDatePart(String((meta && meta.holdings && meta.holdings.asOfDate) || '')) };
+  }).filter(fund => fund.day < limit).sort((a, b) => a.day - b.day);
+}
+
+function watchlistNoteHtml(id: string, text: string, columns: number, button: string): string {
+  return `<tr id="${id}"><td colspan="${columns}" class="py-2.5 px-4 text-sm text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20"><div class="sticky left-4 flex flex-wrap items-center gap-3 w-fit max-w-[min(80vw,64rem)]" role="status"><span class="min-w-0 whitespace-normal">${escapeHtml(text)}</span>${button}</div></td></tr>`;
+}
+
+/** First rows of the Watchlist when its numbers are not exact: funds whose holdings did not load (with Retry) and funds with old holdings. */
+function watchlistNotesHtml(columns: number): string {
+  const selected = `${state.selected.size} selected ETF${state.selected.size === 1 ? '' : 's'}`;
+  const failed = Array.from(state.selected).filter(ticker => holdingsFailed.has(ticker)).sort();
+  const old = oldHoldings();
+  let html = '';
+  if (failed.length) {
+    const named = failed.slice(0, NAMED_FUNDS).join(', ') + (failed.length > NAMED_FUNDS ? ` and ${failed.length - NAMED_FUNDS} more` : '');
+    html += watchlistNoteHtml('watchlist-failed-row', `Holdings of ${failed.length} of ${selected} did not load completely: ${named}. The numbers below may be too low.`, columns, '<button type="button" data-retry-holdings class="ui-btn shrink-0">Retry</button>');
+  }
+  if (old.length) {
+    html += watchlistNoteHtml('watchlist-old-row', `Holdings of ${old.length} of ${selected} are more than ${OLD_HOLDINGS_DAYS} days old, the oldest are of ${new Date(old[0].day).toISOString().slice(0, 10)} (${old[0].ticker}). The date of each fund is on its Overview tab.`, columns, '');
+  }
+  return html;
+}
+
+/** Retry on the Watchlist: every failed fund goes on from the page that failed. */
+function retryFailedHoldings(): void {
+  holdingsFailed.clear();
+  void ensureHoldingsForSelection();
+  renderTabs();
+  renderWatchlistTable();
+}
+// ---- ui-std watchlist-notes: end ----
+
 function renderWatchlistTable(): void {
   const rows = getVisibleWatchlistRows();
   const signature = watchlistChunkSignature(rows);
@@ -3684,6 +3757,7 @@ function renderWatchlistTable(): void {
   const visibleRows = rows.slice(0, watchlistRenderedCount + WATCHLIST_CHUNK);
   const hasMore = rows.length > visibleRows.length;
   const loading = state.selected.size > 0 && isHoldingsLoading();
+  const notes = watchlistNotesHtml(8);
 
   el.tableHead.innerHTML = `
     <tr>
@@ -3702,13 +3776,13 @@ function renderWatchlistTable(): void {
   if (!state.selected.size) {
     el.tableBody.innerHTML = `<tr><td colspan="8" class="py-12 text-center text-slate-400 dark:text-slate-500">Select ETFs in All ETFs to build the aggregated Watchlist.</td></tr>`;
   } else if (!rows.length) {
-    el.tableBody.innerHTML = `<tr><td colspan="8" class="py-12 text-center text-slate-400 dark:text-slate-500">${
+    el.tableBody.innerHTML = `${notes}<tr><td colspan="8" class="py-12 text-center text-slate-400 dark:text-slate-500">${
       loading
         ? `Loading holdings of ${state.selected.size} selected ETF${state.selected.size === 1 ? '' : 's'}…`
         : 'Holdings data is not available yet. Run bun ./scripts/update-data.ts to refresh the VictoryShares feed.'
     }${currentQuery() ? ' No rows match your search.' : ''}</td></tr>`;
   } else {
-    let html = visibleRows.map((row, index) => watchlistRowHtml(row, index)).join('');
+    let html = notes + visibleRows.map((row, index) => watchlistRowHtml(row, index)).join('');
     if (loading) {
       html += `<tr><td colspan="8" class="py-3 text-center text-xs text-slate-400 dark:text-slate-500">Loading holdings of the remaining selected ETFs…</td></tr>`;
     }
@@ -4871,7 +4945,7 @@ function handleUploadedFile(file: File): void {
         ticker,
         name: parsed.seriesName || (known ? known.name : ticker),
         category: known ? known.category : 'Uploaded',
-        metrics: { dividendYield: null, secYield: null },
+        metrics: (known && known.metrics) || { dividendYield: null, secYield: null },
         holdings: parsed.rows.length,
         history: known ? known.history : 0,
       };
@@ -4981,6 +5055,7 @@ function bindEvents(): void {
     if (blacklist) { event.stopPropagation(); blacklistTickers([blacklist.dataset.blacklist || '']); return; }
     const link = target.closest('a[data-activate-fund]');
     if (link) { event.stopPropagation(); activateFund(link.dataset.activateFund || ''); return; }
+    if (target.closest('button[data-retry-holdings]')) { retryFailedHoldings(); return; }
     if (target.closest('#watchlist-more-row')) { growWatchlistChunk(); return; }
     if (target.closest('#sheet-more-row')) growSheetChunk();
   });
