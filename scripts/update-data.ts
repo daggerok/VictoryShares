@@ -1497,6 +1497,7 @@ export async function runUpdate(controls: Record<string, string>, options: { dea
   const indexChanged = await writeJsonIfChanged(indexUrl(), indexValue);
   await writePriceRanges(apiRoot, indexFunds, { rows: config.skipYahoo ? {} : rangeRows.seen, onError: (ticker, error) => outputNote(`[ ranges    ] ${ticker}: ${errorText(error)}; published price ranges kept`) });
   await writeCandles(apiRoot, indexFunds, { rows: config.skipYahoo ? {} : candleRows.seen, onError: (ticker, error) => outputNote(`[ candles   ] ${ticker}: ${errorText(error)}; published candles kept`) });
+  await reportStaleNav(indexFunds); // stale-nav block: a brand whose newest NAV date stands still is a warning in the run
   // Q28: a fund is announced on its first successful publish (a catalog-only row is not published), new catalog-only rows as pending
   const report = newFundsReport(Array.from(previous.values()), indexFunds);
   const newFundLines = newFundsLines(report);
@@ -4811,3 +4812,60 @@ export function guardSecContact(fetchImpl: typeof fetch, log: (line: string) => 
   return guarded as unknown as typeof fetch;
 }
 // </sec-contact>
+
+// <stale-nav> shared block of .claude/tools/etfs/etf-std/stale-nav.block.ts, applied by apply-block.ts: never edit it in one repo
+/** An index row as far as this block reads it: the date of its NAV. */
+export type StaleNavRow = { asOfDate?: unknown };
+
+/** The weekdays after `from` and before `today` (both ISO, `today` itself is not over yet). An exchange holiday counts as a weekday. */
+export function weekdaysBetween(from: string, today: string): number {
+  let count = 0;
+  for (let at = Date.parse(`${from}T00:00:00Z`) + 86400000; at < Date.parse(`${today}T00:00:00Z`); at += 86400000) {
+    const day = new Date(at).getUTCDay();
+    if (day !== 0 && day !== 6) count += 1;
+  }
+  return count;
+}
+
+/**
+ * The newest NAV date of the whole brand and whether the brand stands still: more than 3 weekdays without a newer NAV of any
+ * fund (review B-22: Global-X stood still from 2026-12-15 and Sprott from 2026-12-17 while every run was green). One newest
+ * date for all funds on purpose: closed and thinly updated funds are old in a healthy feed. An issuer that is one day late
+ * around an exchange holiday stays under the limit. A date more than 7 days ahead is a typo of the site and is not read
+ * (Themes dates its files a day or two ahead).
+ */
+export function staleNav(rows: ReadonlyArray<StaleNavRow>, now: Date): { newest: string | null; weekdays: number; stale: boolean } {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+  const limit = new Date(Date.parse(`${today}T00:00:00Z`) + 7 * 86400000).toISOString().slice(0, 10);
+  let newest: string | null = null;
+  for (let i = 0; i < rows.length; i++) {
+    const day = calendarIso(rows[i].asOfDate);
+    if (day && day <= limit && (!newest || day > newest)) newest = day;
+  }
+  const weekdays = newest ? weekdaysBetween(newest, today) : 0;
+  return { newest, weekdays, stale: rows.length > 0 && (!newest || weekdays > 3) };
+}
+
+/**
+ * Prints the newest NAV date of the run; when the brand stands still, a warning in the log, in the step summary and as an
+ * annotation of the GitHub run. The run stays green: the published data is old, not wrong. Under bun test only with an
+ * explicit `now`, since the mocked feeds carry fixed old dates.
+ */
+export async function reportStaleNav(rows: ReadonlyArray<StaleNavRow>, now?: Date, env: Record<string, string | undefined> = process.env): Promise<void> {
+  if (!now && process.env.NODE_ENV === 'test') return;
+  const found = staleNav(rows, now ?? new Date());
+  if (!found.stale) {
+    if (found.newest) console.log(`[ source    ] newest NAV date ${found.newest}`);
+    return;
+  }
+  const text = found.newest
+    ? `STALE NAV: the newest NAV date of all ${rows.length} funds is ${found.newest}, ${found.weekdays} weekdays without a newer one: the source is blocked, stopped or changed its layout`
+    : `STALE NAV: none of the ${rows.length} funds has a readable NAV date: the source changed its layout`;
+  console.warn(`[ stale     ] WARNING ${text}`);
+  if (env.GITHUB_ACTIONS === 'true') console.log(`::warning title=Stale NAV::${text}`);
+  if (env.GITHUB_STEP_SUMMARY) {
+    const fs = await import('node:fs/promises');
+    await fs.appendFile(env.GITHUB_STEP_SUMMARY, `### STALE NAV\n\n${text}\n\n`, 'utf8').catch(() => undefined);
+  }
+}
+// </stale-nav>
