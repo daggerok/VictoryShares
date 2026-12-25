@@ -21,8 +21,10 @@
  *         workflow; when that run started inside the current slot, or less than the quiet time ago (a quarter of the smallest distance
  *         between two planned minutes of the repo, at most 60 minutes), it prints `slot already served by run <id>` and
  *         writes `run=false` (the update job is skipped, the run ends green in seconds). A manual run (no starter) and a
- *         retry (`"attempt": 2`) always run. A failed run never serves a slot. An API error, or no readable cron
- *         line, answers "not served": a doubled run is cheaper than a missed slot.
+ *         retry (`"attempt": 2`) always run. A failed run never serves a slot, and neither does a manual run with its own
+ *         inputs (a ticker, a batch size): `run-name` of the workflow puts the inputs of a manual run in brackets into its
+ *         title, because the runs API does not return them. An API error, or no readable cron line, answers "not
+ *         served": a doubled run is cheaper than a missed slot.
  * retry   last step of the update job of a spec with `retryWhenAllFailed` (the jina brands). It reads the updater log;
  *         when the shared `[ done ] N funds: ... F failed` line has F == N > 0, it dispatches this workflow ONCE more
  *         (`"attempt": 2` in `advanced`, the other inputs as given) with the run's own GITHUB_TOKEN: a new run gets a
@@ -196,13 +198,25 @@ async function runnerIp(): Promise<string> {
 
 type LastRun = { id: number; startedAt: Date } | null;
 
+/** Whether a run took every fund, by its title (`Update AAM ETF data [<all inputs>]` of a manual run, no brackets otherwise):
+ *  only blank inputs and an `advanced` JSON with nothing but run options (starter, attempt, retry_test) make a full run. */
+export function fullRun(title: string | null | undefined): boolean {
+  const inputs = /\[([\s\S]*)\]\s*$/.exec(title ?? '')?.[1].trim();
+  if (!inputs) return true;
+  try {
+    const advanced: unknown = JSON.parse(inputs);
+    return !!advanced && typeof advanced === 'object' && !Array.isArray(advanced) && Object.keys(advanced).every((k) => ['starter', 'attempt', 'retry_test'].includes(k));
+  } catch { return false; }
+}
+
 async function lastSuccessfulRun(env: NodeJS.ProcessEnv): Promise<LastRun> {
   const api = env.GITHUB_API_URL || 'https://api.github.com';
   const branch = env.GITHUB_REF_NAME ? `&branch=${encodeURIComponent(env.GITHUB_REF_NAME)}` : '';
-  const url = `${api}/repos/${env.GITHUB_REPOSITORY}/actions/workflows/${workflowFile(env)}/runs?status=success&per_page=1&exclude_pull_requests=true${branch}`;
+  const url = `${api}/repos/${env.GITHUB_REPOSITORY}/actions/workflows/${workflowFile(env)}/runs?status=success&per_page=30&exclude_pull_requests=true${branch}`;
   const r = await fetch(url, { headers: { Authorization: `Bearer ${env.GH_TOKEN || env.GITHUB_TOKEN || ''}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' }, signal: AbortSignal.timeout(20_000) });
   if (!r.ok) throw new Error(`HTTP ${r.status} from the runs API`);
-  const run = (await r.json()).workflow_runs?.[0];
+  const runs: { id: number; display_title?: string; run_started_at?: string; created_at: string }[] = (await r.json()).workflow_runs ?? [];
+  const run = runs.find((x) => fullRun(x.display_title));
   return run ? { id: run.id, startedAt: new Date(run.run_started_at || run.created_at) } : null;
 }
 
