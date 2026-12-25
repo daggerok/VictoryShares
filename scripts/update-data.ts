@@ -3420,10 +3420,14 @@ export function dividendHeldAsOf(events: DividendEvent[], asOf: string, firstDay
  * before the 12 calendar months), and for quarterly and slower payers a cut (more than `tolerance` below the payment before it
  * and the same-season one a year earlier, every later payment still below its year-ago one) caps the older payments of the
  * window at the cut amount, except one above dividendSpecialFactor() times the payment before it whose year-ago payment was that
- * large too (VEA 2024-12 0.713 after 0.144, 2025-12 1.04 after 0.287: its December is large every year). A semiannual payer has a
- * cut only when it was steady: the payment before has a year-ago one and none of the last 3 years dipped (lower than both
- * neighbours, more than `tolerance` below the larger): the small December of EZU (0.035 after 1.231, 0.326 after 1.043 two years
- * earlier) says nothing about its June (2026-12-25). Else (irregular, young, stopped) the regular payments in the exclusive 12 calendar months. The yearly
+ * large too (VEA 2024-12 0.713 after 0.144, 2025-12 1.04 after 0.287: its December is large every year). A quarterly or
+ * semiannual payer has such a cut only when it was steady: none of the last 3 years dipped (lower than both neighbours: more than
+ * `tolerance` below the smaller one for a quarterly payer, below the larger one for a semiannual payer), and for a semiannual one
+ * the payment before has a year-ago one: the small December of EZU (0.035
+ * after 1.231, 0.326 after 1.043 two years earlier) says nothing about its June, the April of IBIE (0.062, then 0.670, 0.100)
+ * nothing about its July (2026-12-25). An uneven payer has a cut only at a new level: its last two or more payments are all more
+ * than `tolerance` below every payment of the 3 years before them (TACK 0.131, 0.096 after 0.68 to 1.61), the first of them is
+ * the cut. Else (irregular, young, stopped) the regular payments in the exclusive 12 calendar months. The yearly
  * specials of the exclusive 12 calendar months come on top in full (less the `usual` already counted for one in place of a
  * regular payment), only the newer of two a year apart; the cut test never sees them. All of it is counted at dividendHeldAsOf
  */
@@ -3467,16 +3471,25 @@ export function dividendForward(events: DividendEvent[], lastDay: string, firstD
       const below = (amount: number, base: number): boolean => amount < (1 - cutTolerance) * base - 1e-9;
       const paired = (i: number): boolean => i - n >= 0 && Math.abs(dividendDayMs(regular[i].date) - dividendDayMs(regular[i - n].date) - 365.25 * day) <= period / 2;
       const lower = (i: number): boolean => paired(i) && below(regular[i].amount, regular[i - n].amount);
-      const dip = (i: number): boolean => regular[i].amount < Math.min(regular[i - 1].amount, regular[i + 1].amount) && below(regular[i].amount, Math.max(regular[i - 1].amount, regular[i + 1].amount));
+      const dip = (i: number): boolean => regular[i].amount < Math.min(regular[i - 1].amount, regular[i + 1].amount) && below(regular[i].amount, (n === 4 ? Math.min : Math.max)(regular[i - 1].amount, regular[i + 1].amount));
       const steady = (i: number): boolean => {
-        if (n !== 2) return true;
+        if (n === 1) return true;
         for (let j = Math.max(1, i - 3 * n + 1); j < i - 1; j += 1) if (dip(j)) return false;
-        return paired(i - 1);
+        return n === 4 || paired(i - 1);
+      };
+      const level = (): number => {
+        for (let j = regular.length - 2; j >= first && paired(j); j -= 1) {
+          let low = Infinity, high = 0;
+          for (let k = Math.max(0, j - 3 * n); k < j; k += 1) low = Math.min(low, regular[k].amount);
+          for (let k = j; k < regular.length; k += 1) high = Math.max(high, regular[k].amount);
+          if (below(high, low)) return j;
+        }
+        return -1;
       };
       for (let i = regular.length - 1; i >= first && i >= 1; i -= 1) {
         if (filled[regular[i].date]) continue;
         if (!lower(i)) break;
-        if (below(regular[i].amount, regular[i - 1].amount)) { if (steady(i)) cut = i; break; }
+        if (below(regular[i].amount, regular[i - 1].amount)) { cut = steady(i) ? i : level(); break; }
       }
     }
     let rate = 0;
