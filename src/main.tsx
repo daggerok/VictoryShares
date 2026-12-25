@@ -977,10 +977,9 @@ function appendFilterRow(): void {
 
 function renderFilterControls(): void {
   const button: any = document.getElementById('filters-btn');
-  const clear: any = document.getElementById('clear-filters-btn');
   const badge: any = document.getElementById('filters-badge');
   const summary: any = document.getElementById('filters-summary');
-  if (!button || !clear || !badge || !summary) return;
+  if (!button || !badge || !summary) return;
   const scope = currentFilterScope();
   const count = scope ? activeFilterCount(scope) : 0;
   button.disabled = !scope;
@@ -988,7 +987,7 @@ function renderFilterControls(): void {
   summary.textContent = columnFilterState.show ? 'on' : 'off';
   badge.hidden = count === 0;
   badge.textContent = String(count);
-  clear.hidden = count === 0;
+  renderClearFilters();
   const rank: any = document.getElementById('rank-btn');
   const rankSummary: any = document.getElementById('rank-summary');
   if (!rank || !rankSummary) return;
@@ -1091,13 +1090,66 @@ function flushFilter(scope: string, key: string, value: string): void {
   if (filterExpressionFor(scope, key) !== value) setFilter(scope, key, value);
 }
 
-function clearAllFilters(scope: string): void {
+// ---- ui-std clear-filters: start (ui-std clear-filters-block.tsx, ported by clear-filters.ts) ----
+// The Clear Filters pill (the pill of the ETFs hub and Stocks, after accounts ui/ClearFilters.tsx): it floats in the gap above the table
+// box, takes no layout room, and shows while column filters (of hidden columns too) or the search narrow the shown table
+const CLEAR_FILTERS_FADE_MS = 160;
+let clearFiltersPill: { update(count: number): void } | null = null;
+
+/** What the pill counts and clearShownFilters() takes out: the column header filters of the shown table and the search of the shown tab. */
+function countFilters(columns: number, search: string): number {
+  return columns + (search.trim() ? 1 : 0);
+}
+
+/** `button` starts hidden; with a count of 0 the label stays, so the fading pill keeps its number in the tooltip. */
+function createClearFiltersPill(button: HTMLButtonElement, onClear: () => void): { update(count: number): void } {
+  let leaving: ReturnType<typeof setTimeout> | undefined;
+  button.addEventListener('click', onClear);
+  return {
+    update(count) {
+      button.textContent = 'Clear Filters';
+      const on = count > 0;
+      if (on) button.title = `Clear all ${count} filters`;
+      button.toggleAttribute('data-leaving', !on);
+      button.tabIndex = on ? 0 : -1;
+      if (on) button.removeAttribute('aria-hidden');
+      else button.setAttribute('aria-hidden', 'true');
+      if (on) {
+        clearTimeout(leaving);
+        leaving = undefined;
+        button.hidden = false;
+      } else if (!button.hidden && leaving === undefined) {
+        leaving = setTimeout(() => { leaving = undefined; button.hidden = true; }, CLEAR_FILTERS_FADE_MS);
+      }
+    },
+  };
+}
+
+function renderClearFilters(): void {
+  const scope = currentFilterScope();
+  clearFiltersPill?.update(countFilters(scope ? activeFilterCount(scope) : 0, currentQuery()));
+}
+
+/** Column filters of the shown table and the tab's search. Categories, sort, columns, the blacklist and the selection stay. */
+function clearShownFilters(): void {
   filterTimers.forEach(timer => clearTimeout(timer));
   filterTimers.clear();
-  columnFilterState.filters[scope] = {};
-  persistColumnFilters();
+  const scope = currentFilterScope();
+  if (scope) {
+    columnFilterState.filters[scope] = {};
+    persistColumnFilters();
+  }
+  el.searchInput.value = '';
+  setCurrentQuery('');
+  updateSearchClearBtn();
   renderBusy();
 }
+
+function bindClearFilters(): void {
+  const button: any = document.getElementById('clear-filters-btn');
+  if (button) clearFiltersPill = createClearFiltersPill(button, clearShownFilters);
+}
+// ---- ui-std clear-filters: end ----
 
 /** Header badge click: next type in the cycle; Shift+click returns to auto-detection. */
 function cycleColumnType(scope: string, key: string, reset: boolean): void {
@@ -1117,7 +1169,6 @@ function cycleColumnType(scope: string, key: string, reset: boolean): void {
 /** Filter inputs and type badges live in the table header (delegated: the header is rebuilt on every render). */
 function bindColumnFilterEvents(): void {
   const filtersBtn: any = document.getElementById('filters-btn');
-  const clearBtn: any = document.getElementById('clear-filters-btn');
   if (filtersBtn) {
     filtersBtn.addEventListener('click', () => {
       columnFilterState.show = !columnFilterState.show;
@@ -1133,12 +1184,7 @@ function bindColumnFilterEvents(): void {
       renderBusy();
     });
   }
-  if (clearBtn) {
-    clearBtn.addEventListener('click', () => {
-      const scope = currentFilterScope();
-      if (scope) clearAllFilters(scope);
-    });
-  }
+  bindClearFilters();
   el.tableHead.addEventListener('input', (event: any) => {
     const target = event.target;
     if (target && target.dataset && target.dataset.filterCol !== undefined) scheduleFilter(target.dataset.filterScope, target.dataset.filterCol, target.value);
@@ -5053,7 +5099,7 @@ function guideCommonTopics(): Record<string, GuideTopic> {
       id: 'filters',
       title: 'Column filters and types',
       body: [
-        'The row of inputs under the headers filters each column. Filters of different columns add up (AND), the search applies on top, and Copy Tickers and the exports take the filtered rows. Filters: on or off shows or hides that row, Clear filters empties it.',
+        'The row of inputs under the headers filters each column. Filters of different columns add up (AND), the search applies on top, and Copy Tickers and the exports take the filtered rows. Filters: on or off shows or hides that row. The Clear Filters button above the table appears while something narrows it and empties these filters' + (document.getElementById('screener-panel') ? ', the search and, on All ETFs, the screener chips.' : ' and the search.'),
         'Inside one filter a space means AND (>10 <50: both hold) and a comma means OR (<10,>50: either holds), so a comma inside a filter is part of it. A leading ! means NOT, ? an empty value and !? a value that is there. Every type lists its examples one a line in the reference below and in the tooltip of its filter.',
         'The badge next to a header is the column type: ABC text, 123 number, % percentage, $ money, D date, DT date and time, T time. It is detected from the cells; a click cycles it, Shift+click goes back to the detected one. Filters and types are remembered in this browser.',
       ],
