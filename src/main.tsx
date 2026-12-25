@@ -4593,11 +4593,43 @@ function tableActionNote(message: string, lifeMs: number): void {
 }
 var tableActionNoteTimer: ReturnType<typeof setTimeout> | undefined; // var: hoisted, safe wherever the block stands
 
+/** True on the Watchlist while the holdings of a selected fund are not whole: they still load, or a page failed. */
+function partialWatchlist(): boolean {
+  return state.activeTab === 'watchlist' && Array.from(state.selected).some(ticker => !holdingsComplete.has(ticker));
+}
+
+/** loadWholeSheet of the Watchlist: the holdings of every selected fund, a failed one is asked again. */
+async function loadWholeWatchlist(): Promise<boolean> {
+  if (!partialWatchlist()) return true;
+  tableActionNote('Loading all rows…', 0);
+  holdingsFailed.clear();
+  const queue = Array.from(state.selected).filter(ticker => !holdingsComplete.has(ticker));
+  const workers = Array.from({ length: Math.min(HOLDINGS_CONCURRENCY, queue.length) }, async () => {
+    for (let ticker = queue.shift(); ticker; ticker = queue.shift()) {
+      try {
+        if (!await loadAllHoldingsForTicker(ticker)) continue;
+        holdingsComplete.add(ticker);
+        holdingsFailed.delete(ticker);
+      } catch (error) {
+        console.error(`Failed to load ${ticker} holdings:`, error);
+        holdingsFailed.add(ticker);
+      }
+    }
+  });
+  await Promise.all(workers);
+  const open = state.activeTab === 'watchlist';
+  const whole = open && !partialWatchlist();
+  tableActionNote(open && !whole ? 'Not all rows could be loaded, so nothing was copied or saved. Try again.' : '', 6000);
+  render();
+  return whole;
+}
+
 /**
  * Fetches the rest of the pages of the open sheet. False when a page failed (the user is told, nothing must be
  * copied or written) or when another tab or fund was opened in the meantime.
  */
 async function loadWholeSheet(): Promise<boolean> {
+  if (state.activeTab === 'watchlist') return loadWholeWatchlist();
   const partial = partialSheet();
   if (!partial) return true;
   const { ticker, entry } = partial;
@@ -4629,7 +4661,7 @@ function currentTickers(): string[] {
 }
 
 function copyTickers(): void {
-  if (!partialSheet()) {
+  if (!partialSheet() && !partialWatchlist()) {
     const values = currentTickers();
     if (values.length) void copyText(values.join(', ')).then(showCopied);
     return;
