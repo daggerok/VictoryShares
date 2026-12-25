@@ -1372,16 +1372,17 @@ export async function runUpdate(controls: Record<string, string>, options: { dea
   assertKnownTickers(config.tickers.size ? Array.from(config.tickers) : null, knownTickers(catalogRead ? Array.from(liveTickers) : null, Array.from(previous.values())), 'the VCM catalog or published feed');
   let droppedFunds: string[] = [];
   if (catalogRead) {
-    const absent = [...previous.keys()].filter(ticker => !liveTickers.has(ticker)).sort();
-    const truncated = previous.size > 0 && catalog.length < Math.ceil(previous.size / 2);
-    if (truncated && absent.length) {
-      console.warn(`[ catalog   ] catalog looks truncated (${catalog.length} of ${previous.size} published funds): keeping every published fund`);
-      for (const ticker of absent) catalog.push(cachedFundFromIndex(previous.get(ticker) as JsonRecord));
-    } else {
-      // A closed fund the issuer no longer lists keeps its published row and files: closed funds are never pruned.
-      const closedAbsent = absent.filter(ticker => closedFund(CLOSED_FUNDS, ticker) !== null);
-      for (const ticker of closedAbsent) catalog.push(cachedFundFromIndex(previous.get(ticker) as JsonRecord));
-      droppedFunds = absent.filter(ticker => closedAbsent.indexOf(ticker) < 0);
+    const published = withoutStalePlaceholders(Array.from(previous.values()) as FundSelectionRow[], Array.from(liveTickers));
+    const absent = [...previous.keys()].filter(ticker => !liveTickers.has(ticker) && published.some(row => row.ticker === ticker)).sort();
+    // A closed fund the issuer no longer lists keeps its published row and files: closed funds are never pruned.
+    const closedAbsent = absent.filter(ticker => closedFund(CLOSED_FUNDS, ticker) !== null);
+    for (const ticker of closedAbsent) catalog.push(cachedFundFromIndex(previous.get(ticker) as JsonRecord));
+    const missing = absent.filter(ticker => closedAbsent.indexOf(ticker) < 0);
+    // Only a handful of funds (3 or 2%) may leave in one run: a partly read catalog must never delete funds.
+    if (missing.length <= Math.max(3, Math.floor(published.length * 0.02))) droppedFunds = missing;
+    else {
+      console.warn(`[ catalog   ] ${missing.length} published funds are missing from the catalog, more than one run may remove; keeping them: ${missing.join(', ')}`);
+      for (const ticker of missing) catalog.push(cachedFundFromIndex(previous.get(ticker) as JsonRecord));
     }
   }
   catalog.sort((a, b) => a.ticker.localeCompare(b.ticker));

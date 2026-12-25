@@ -700,22 +700,34 @@ describe('pipeline 3', () => {
   beforeEach(usePipelineDir);
 
   test('a new fund is announced and a vanished one dropped, a truncated catalog drops nothing, an unprocessed new fund has dataFile null', async () => {
-    const world = newWorld(['AAA', 'BBB', 'CCC', 'DDD']); installWorld(world);
+    const world = newWorld(['AAA', 'BBB', 'CCC', 'DDD', 'FFF']); installWorld(world);
     await runUpdate(controlsFor());
-    world.tickers = ['AAA', 'BBB', 'CCC', 'EEE'];
+    world.tickers = ['AAA', 'BBB', 'CCC', 'EEE', 'FFF'];
     const summary = await runUpdate(controlsFor({ TICKERS: 'EEE' }));
     expect([summary.newFunds, summary.droppedFunds]).toEqual([['EEE'], ['DDD']]);
-    expect(indexOf(dir).funds.map((row: { ticker: string }) => row.ticker)).toEqual(['AAA', 'BBB', 'CCC', 'EEE']);
+    expect(indexOf(dir).funds.map((row: { ticker: string }) => row.ticker)).toEqual(['AAA', 'BBB', 'CCC', 'EEE', 'FFF']);
     expect([existsSync(join(dir, 'funds/DDD')), existsSync(join(dir, 'funds/EEE/meta.json'))]).toEqual([false, true]);
     world.tickers = ['AAA'];
     expect((await runUpdate(controlsFor({ TICKERS: 'AAA' }))).droppedFunds).toEqual([]);
-    expect(indexOf(dir).funds).toHaveLength(4);
+    expect(indexOf(dir).funds).toHaveLength(5);
     world.tickers = ['AAA', 'ZZZ'];
     await runUpdate(controlsFor({ TICKERS: 'AAA' }));
     const zzz = rowOf(dir, 'ZZZ');
     expect(zzz.dataFile).toBeNull();
     expect(Object.keys(zzz.metrics)).toEqual(Object.keys(rowOf(dir, 'AAA').metrics));
     expect(zzz.metrics.returnsBasis.length).toBeGreaterThan(10);
+  });
+
+  test('one vanished fund is removed, a catalog missing 6 of 13 funds removes none', async () => {
+    const names = ['AAA', 'BBB', 'CCC', 'DDD', 'EEE', 'FFF', 'GGG', 'HHH', 'III', 'JJJ', 'KKK', 'LLL', 'MMM'];
+    const world = newWorld(names); installWorld(world);
+    await runUpdate(controlsFor());
+    world.tickers = names.slice(0, 7);
+    expect((await runUpdate(controlsFor({ TICKERS: 'AAA' }))).droppedFunds).toEqual([]);
+    expect([indexOf(dir).funds.length, existsSync(join(dir, 'funds/MMM'))]).toEqual([13, true]);
+    world.tickers = names.slice(0, 12);
+    expect((await runUpdate(controlsFor({ TICKERS: 'AAA' }))).droppedFunds).toEqual(['MMM']);
+    expect([indexOf(dir).funds.length, existsSync(join(dir, 'funds/MMM'))]).toEqual([12, false]);
   });
 
   test('MAX_FETCHES walks the eligible funds with a persisted cursor and wraps, TICKERS runs leave it alone', async () => {
