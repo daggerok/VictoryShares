@@ -2817,6 +2817,7 @@ function render(keepRows = true): void {
   syncHeadHeight();
   restoreViewAnchor(anchor, keepRows);
   applySavedView();
+  renderTableActions();
   lastRenderedTab = state.activeTab;
 }
 
@@ -4459,35 +4460,138 @@ function currentExportRows(): { headers: string[]; rows: string[][]; scope: stri
   };
 }
 
+// ---- ui-std table-actions: start ----
+/** The `Ticker` column of a detail table, -1 when it has none (History, Distributions, sheets without tickers). */
+function tickerColumn(headers: string[]): number {
+  return headers.findIndex(header => /^ticker$/i.test(String(header).trim()));
+}
+
+/** Tickers of the rows: blank and dash cells out, each once, sorted. */
+function tickerValues(rows: string[][], column: number): string[] {
+  if (column < 0) return [];
+  const values = rows.map(row => String(row[column] ?? '').trim()).filter(value => value && !/^(-+|—|–|n\/a)$/i.test(value));
+  return Array.from(new Set(values)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+}
+
+/** Headers of the open detail table, without building its rows. */
+function tabHeaders(): string[] {
+  if (state.activeTab === 'detail:overview') return ['Ticker'];
+  const fund = getActiveFund();
+  if (!fund) return [];
+  if (state.activeTab === 'detail:distributions') {
+    const meta = fundMetaCache.get(fund.ticker);
+    return (meta && meta.distributions && meta.distributions.headers) || [];
+  }
+  const sheet = activeSheetTab();
+  const entry = sheet ? sheetState.get(sheetKey(sheet)) : null;
+  return entry ? entry.headers : [];
+}
+
+/** Copy Tickers is off on a detail tab whose table has no Ticker column. */
+function renderTableActions(): void {
+  if (el.resetBtn.disabled) return; // the catalog is not loaded yet
+  const off = isDetailTab(state.activeTab) && tickerColumn(tabHeaders()) < 0;
+  el.copyBtn.disabled = off;
+  el.copyBtn.title = off ? 'This table has no Ticker column' : '';
+}
+
+/** The sheet of the open tab while it still has pages to fetch, else null. */
+function partialSheet(): { ticker: string; entry: SheetEntry } | null {
+  const sheet = activeSheetTab();
+  const fund = sheet ? getActiveFund() : null;
+  const entry = sheet && fund ? sheetState.get(sheetKey(sheet)) : null;
+  return fund && entry && entry.nextPage < entry.manifest.pages.length ? { ticker: fund.ticker, entry } : null;
+}
+
+function tableActionNote(message: string, lifeMs: number): void {
+  let note = document.getElementById('table-action-note');
+  if (!note) {
+    note = document.createElement('div');
+    note.id = 'table-action-note';
+    note.setAttribute('role', 'status');
+    note.className = 'ui-panel fixed bottom-10 left-1/2 z-50 -translate-x-1/2 px-4 py-2 text-sm shadow-lg';
+    document.body.appendChild(note);
+  }
+  note.textContent = message;
+  note.hidden = !message;
+  clearTimeout(tableActionNoteTimer);
+  if (message && lifeMs) tableActionNoteTimer = setTimeout(() => tableActionNote('', 0), lifeMs);
+}
+var tableActionNoteTimer: ReturnType<typeof setTimeout> | undefined; // var: hoisted, safe wherever the block stands
+
+/**
+ * Fetches the rest of the pages of the open sheet. False when a page failed (the user is told, nothing must be
+ * copied or written) or when another tab or fund was opened in the meantime.
+ */
+async function loadWholeSheet(): Promise<boolean> {
+  const partial = partialSheet();
+  if (!partial) return true;
+  const { ticker, entry } = partial;
+  const tab = state.activeTab;
+  tableActionNote('Loading all rows…', 0);
+  try {
+    while (entry.nextPage < entry.manifest.pages.length) await appendSheetPage(ticker, entry);
+  } catch (error) {
+    console.error(`Failed to load all ${ticker} rows:`, error);
+    tableActionNote('Not all rows could be loaded, so nothing was copied or saved. Try again.', 6000);
+    return false;
+  }
+  tableActionNote('', 0);
+  if (state.activeTab !== tab || state.activeFundTicker !== ticker) return false;
+  render();
+  return true;
+}
+
+function showCopied(): void {
+  el.copyBtn.textContent = 'Copied!';
+  setTimeout(() => { el.copyBtn.textContent = 'Copy Tickers'; }, 1000);
+}
+
+function currentTickers(): string[] {
+  if (state.activeTab === 'watchlist') return watchlistTickers(getVisibleWatchlistRows()).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  if (!isDetailTab(state.activeTab)) return filteredCatalogFunds().map(fund => fund.ticker).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const data = currentExportRows();
+  return tickerValues(data.rows, tickerColumn(data.headers));
+}
+
 function copyTickers(): void {
-  let values: string[] = [];
-  if (state.activeTab === 'watchlist') values = watchlistTickers(getVisibleWatchlistRows()); // real tickers only, each once (two securities can show one ticker)
-  else if (isDetailTab(state.activeTab)) values = currentExportRows().rows.map(row => String(row[0] ?? '')).filter(Boolean);
-  else values = filteredCatalogFunds().map(fund => fund.ticker);
-  values = values.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  if (!values.length) return;
-  void copyText(values.join(', ')).then(() => {
-    const oldText = el.copyBtn.textContent;
-    el.copyBtn.textContent = 'Copied!';
-    setTimeout(() => { el.copyBtn.textContent = oldText || 'Copy Tickers'; }, 1000);
+  if (!partialSheet()) {
+    const values = currentTickers();
+    if (values.length) void copyText(values.join(', ')).then(showCopied);
+    return;
+  }
+  const text = loadWholeSheet().then(ok => {
+    const values = ok ? currentTickers() : [];
+    if (!values.length) throw new Error('nothing to copy');
+    return values.join(', ');
   });
+  // the clipboard is asked inside the click: after the page loads some browsers refuse a late writeText
+  const written = navigator.clipboard && typeof ClipboardItem === 'function' && navigator.clipboard.write
+    ? navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then(value => new Blob([value], { type: 'text/plain' })) })]).catch(() => text.then(copyText))
+    : text.then(copyText);
+  void written.then(showCopied, () => undefined);
 }
 
 function exportCsv(): void {
-  const exportData = currentExportRows();
-  if (!exportData.rows.length) return;
-  downloadText(
-    toCsv([exportData.headers, ...exportData.rows.map(row => row.map(cell => String(cell ?? '')))]),
-    exportFileName(exportData.scope, 'csv'),
-    'text/csv;charset=utf-8;',
-  );
+  void loadWholeSheet().then(ok => {
+    const exportData = currentExportRows();
+    if (!ok || !exportData.rows.length) return;
+    downloadText(
+      toCsv([exportData.headers, ...exportData.rows.map(row => row.map(cell => String(cell ?? '')))]),
+      exportFileName(exportData.scope, 'csv'),
+      'text/csv;charset=utf-8;',
+    );
+  });
 }
 
 function exportTxt(): void {
-  const exportData = currentExportRows();
-  if (!exportData.rows.length) return;
-  downloadText(exportData.rows.map(row => row.join('\t')).join('\n'), exportFileName(exportData.scope, 'txt'), 'text/plain;charset=utf-8;');
+  void loadWholeSheet().then(ok => {
+    const exportData = currentExportRows();
+    if (!ok || !exportData.rows.length) return;
+    downloadText(exportData.rows.map(row => row.join('\t')).join('\n'), exportFileName(exportData.scope, 'txt'), 'text/plain;charset=utf-8;');
+  });
 }
+// ---- ui-std table-actions: end ----
 
 // =========================================================================
 // 10. Scroll fix: only the table scrolls (same fix as daggerok/iShares)
