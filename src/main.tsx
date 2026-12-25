@@ -5804,6 +5804,9 @@ function setupScrollFade(): void {
     if (event.target instanceof Element && event.target.hasAttribute('data-scroll-fade')) mark(event.target);
   }, { capture: true, passive: true });
   document.addEventListener('toggle', schedule, true); // a folded part of a window opens
+  // rows that slide in make the box longer for a moment, and no size changes when they land
+  document.addEventListener('animationend', schedule, true);
+  document.addEventListener('transitionend', schedule, true);
   new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
   schedule();
 }
