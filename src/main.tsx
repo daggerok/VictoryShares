@@ -2943,23 +2943,7 @@ function sortValue(row: Record<string, unknown>, key: string): unknown {
   return row[key];
 }
 
-function compareValues(a: unknown, b: unknown): number {
-  const an = numberOrNull(a);
-  const bn = numberOrNull(b);
-  if (an !== null && bn !== null) return an - bn;
-  const as = String(a ?? '');
-  const bs = String(b ?? '');
-  // History dates ("Aug 21 2026") sort chronologically.
-  if (/^\d{1,2}-[A-Za-z]{3}-\d{4}$/.test(as) || /^\d{1,2}-[A-Za-z]{3}-\d{4}$/.test(bs)) {
-    const ad = Date.parse(as.replace(/-/g, ' '));
-    const bd = Date.parse(bs.replace(/-/g, ' '));
-    if (!Number.isNaN(ad) && !Number.isNaN(bd)) return ad - bd;
-  }
-  return as.localeCompare(bs, undefined, { numeric: true });
-}
-
 const SORT_COLLATOR = new Intl.Collator(undefined, { numeric: true });
-const HISTORY_DATE_RE = /^\d{1,2}-[A-Za-z]{3}-\d{4}$/;
 
 type SortKeys = { empty: boolean; num: number | null; text: string; date: number };
 type SortKeyed = SortKeys & { row: any };
@@ -2969,7 +2953,7 @@ function sortKeyOf(value: unknown): SortKeys {
   if (isEmptySortValue(value)) return { empty: true, num: null, text: '', date: NaN };
   const num = numberOrNull(value);
   const text = String(value ?? '');
-  const date = HISTORY_DATE_RE.test(text) ? Date.parse(text.replace(/-/g, ' ')) : NaN;
+  const date = num === null ? parseDatePart(text) : NaN;
   return { empty: false, num, text, date };
 }
 
@@ -2983,7 +2967,7 @@ function sortRows(rows: any[]): any[] {
     if (a.empty || b.empty) return a.empty && b.empty ? 0 : a.empty ? 1 : -1; // unavailable values last in both directions
     let order: number;
     if (a.num !== null && b.num !== null) order = a.num - b.num;
-    else if (!Number.isNaN(a.date) && !Number.isNaN(b.date)) order = a.date - b.date; // History dates ("21-Aug-2026") chronologically
+    else if (!Number.isNaN(a.date) && !Number.isNaN(b.date)) order = a.date - b.date; // dates in any written form chronologically
     else order = SORT_COLLATOR.compare(a.text, b.text);
     return order * direction;
   });
