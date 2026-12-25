@@ -96,7 +96,6 @@
           <!-- ETF catalogue tabs: All ETFs + VictoryShares categories. -->
           <div id="tabs-bar" class="hidden flex items-center gap-1.5 py-1 shrink-0"></div>
             <button id="filters-btn" type="button" aria-pressed="true" class="dd-trigger" title="Show or hide the row of filter inputs under the column headers"><span class="dd-label">Filters:</span><span class="dd-value" id="filters-summary">on</span><span class="dd-badge" id="filters-badge" hidden></span></button>
-            <button id="clear-filters-btn" type="button" hidden class="ui-btn is-on" title="Clear every column filter of the shown table">Clear filters</button>
             <button id="rank-btn" type="button" aria-pressed="false" class="dd-trigger ui-narrow" title="Sticky #: number the rows by their rank in the sorted table before the column filters, so filtered rows keep their rank (1, 4, 7...). Off: 1..N of the shown rows"><span class="dd-label">Sticky #:</span><span class="dd-value" id="rank-summary">off</span></button>
           <!-- Actions menu (☰ at the right end of the toolbar, owner 2026-11-15): the action buttons keep their ids and handlers, setupActionsMenu() in main.tsx opens and closes it -->
           <div class="am-root">
@@ -137,6 +136,9 @@
       </div>
 
       <!-- Data Table Container -->
+      <!-- the table box and the Clear Filters pill above it (ui-std clear-filters): the wrapper takes the box's place in the spacing -->
+      <div class="clear-filters-anchor">
+      <button type="button" id="clear-filters-btn" class="clear-filters" hidden></button>
       <div class="ui-panel ui-flush relative">
         <div id="busy-overlay" class="busy-overlay" role="status" aria-live="polite" hidden><div class="busy-spinner"></div><span id="busy-label">Updating the table…</span></div>
         <div id="table-scroll" class="overflow-x-auto overflow-y-auto themed-scroll">
@@ -157,6 +159,7 @@
             <span id="static-load-status"></span>
           </div>
         </div>
+      </div>
       </div>
     </main>
 

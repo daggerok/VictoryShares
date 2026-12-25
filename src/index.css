@@ -575,3 +575,17 @@ textarea.ui-input{height:auto;padding:.5rem .75rem;line-height:1.4}
 [data-tip]:not([data-tip=""]) :where(button, a[href], [role=button], summary):where(:not(:disabled, [aria-disabled=true], .cursor-grab)),
 :where(button, a[href], [role=button], summary):where(:not(:disabled, [aria-disabled=true], .cursor-grab)) :is([title]:not([title=""]), [data-tip]:not([data-tip=""]), svg:has(> title), svg *:has(> title)):where(:not(:disabled, .cursor-grab)) { cursor: help; }
 /* ui-std tooltip-cursor: end */
+
+/* ui-std clear-filters: start (ui-std clear-filters.css, ported by clear-filters.ts) */
+/* The Clear Filters pill: centered in the gap right above the table box and out of the flow, so the page does not move. Only the opacity fades */
+.clear-filters-anchor{position:relative}
+.clear-filters{position:absolute;left:50%;top:-.75rem;z-index:10;transform:translate(-50%,-50%);white-space:nowrap;border:1px solid #3b82f6;border-radius:.375rem;background:#fff;color:#1d4ed8;padding:0 .5rem;font-size:.75rem;font-weight:500;line-height:1.25rem;animation:clear-filters-in .16s ease-out;transition:opacity .16s ease-out,background-color .16s ease-out}
+.clear-filters:hover{background:#eff6ff}
+.clear-filters[hidden]{display:none}
+.clear-filters[data-leaving]{opacity:0;pointer-events:none}
+.dark .clear-filters{background:#0f172a;color:#93c5fd}
+.dark .clear-filters:hover{background:#1e293b}
+@keyframes clear-filters-in{from{opacity:0}to{opacity:1}}
+@media (pointer:coarse){.clear-filters::after{content:'';position:absolute;inset:-.625rem -.25rem}}
+@media (prefers-reduced-motion:reduce){.clear-filters{animation:none;transition:none}}
+/* ui-std clear-filters: end */
