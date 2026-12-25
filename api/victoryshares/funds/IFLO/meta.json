@@ -251,12 +251,12 @@
    "history/001.json"
   ],
   "pageSize": 1000,
-  "totalRows": 377,
-  "asOfDate": "2026-12-23",
+  "totalRows": 378,
+  "asOfDate": "2026-12-24",
   "source": "Yahoo Finance daily adjusted market-price chart (explicit period1/period2, interval 1d) + VCM PremiumDiscount API (NAV is not provided in the Yahoo price series)"
  },
  "holdingsCount": 119,
- "historyCount": 377,
+ "historyCount": 378,
  "distributionCount": 13,
  "netAssets": 390701641,
  "dividendYield": 2.84,
