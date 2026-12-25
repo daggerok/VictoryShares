@@ -2235,11 +2235,18 @@ function downloadText(text: string, fileName: string, mime: string): void {
   URL.revokeObjectURL(url);
 }
 
+const PLAIN_NUMBER = /^[+-]?[$€£¥]?(\d[\d,]*\.?\d*|\.\d+)(e[+-]?\d+)?[%x]?$/i; // -5, -1,234.50, -$1,234.50, -9.28E-7, +1.2%, -2x
+
+/** Spreadsheet formula injection guard: a text cell that starts with = + - @ TAB or CR gets a leading apostrophe (plain numbers and the - or -- of an empty cell are left alone). */
+function neutralizeFormula(value: string): string {
+  return /^[=+\-@\t\r]/.test(value) && !/^--?$/.test(value) && !PLAIN_NUMBER.test(value) ? `'${value}` : value;
+}
+
 function toCsv(rows: string[][]): string {
   return rows
     .map(row => row.map(cell => {
-      const value = String(cell ?? '');
-      return /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+      const value = neutralizeFormula(String(cell ?? ''));
+      return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
     }).join(','))
     .join('\n');
 }
