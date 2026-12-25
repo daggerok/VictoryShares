@@ -4728,19 +4728,24 @@ export function secContactDefault(): string {
  * default and code fallback are '', SEC_UA comes from the environment (the owner's shell, the repository secret SEC_UA in CI).
  * This guard adds the default of the local machine, so every brand gets it whatever its config plumbing. Wired once in main(),
  * right after installSystemCa(...): `globalThis.fetch = guardSecContact(globalThis.fetch);`
- * - a request whose User-Agent is blank or missing on sec.gov, or explicitly blank elsewhere (the SEC contact reused for an
- *   issuer site), gets secContactDefault() (read once per run)
+ * - the contact goes to sec.gov only: there a blank or missing User-Agent gets secContactDefault() (read once per run)
  * - still blank on sec.gov: the request never leaves the machine, one notice line per run, then it fails at once as a failed
  *   source, so the EDGAR fallback is skipped and the published data of the fund is kept
- * - still blank elsewhere: a generic User-Agent; every other request passes unchanged
+ * - elsewhere a User-Agent that is blank or carries the contact (an email address, or the value of SEC_UA) becomes the plain tool
+ *   name: the Vanguard sites answer 403 to an email address there (2026-12-24, B-2); every other request passes unchanged
  */
 // texts as functions: the brand's main() runs before this block's consts are initialized (the block sits at the end of the file)
 function secContactMissingText(): string { return 'SEC_UA is blank: SEC EDGAR requests are skipped (set SEC_UA or ~/.config/daggerok/sec-ua, see README)'; }
-function secContactGenericUaText(): string { return 'Mozilla/5.0 (compatible; daggerok ETF feed)'; }
+function secContactGenericUaText(): string { return 'daggerok ETF feed'; }
 export const SEC_CONTACT_MISSING = secContactMissingText();
 export const SEC_CONTACT_GENERIC_UA = secContactGenericUaText();
 export function secContactHost(url: string): boolean {
   try { return /(^|\.)sec\.gov$/i.test(new URL(url).hostname); } catch { return false; }
+}
+/** A User-Agent that carries the SEC contact: any email address, or the SEC_UA of the environment as it is */
+export function secContactInAgent(agent: string): boolean {
+  const contact = (process.env.SEC_UA ?? '').trim();
+  return agent.includes('@') || (contact !== '' && agent.trim() === contact);
 }
 export function guardSecContact(fetchImpl: typeof fetch, log: (line: string) => void = console.warn, fallback: () => string = secContactDefault): typeof fetch {
   if ('secContactGuard' in fetchImpl) return fetchImpl; // a second main() in the same process wraps nothing twice
@@ -4751,14 +4756,18 @@ export function guardSecContact(fetchImpl: typeof fetch, log: (line: string) => 
     const url = typeof input === 'string' ? input : request ? request.url : String(input);
     const headers = new Headers(init && init.headers ? init.headers : request ? request.headers : undefined);
     const agent = headers.get('User-Agent');
-    const sec = secContactHost(url);
-    if (agent !== null ? agent.trim() : !sec) return fetchImpl(input, init);
+    if (!secContactHost(url)) {
+      if (agent === null || (agent.trim() && !secContactInAgent(agent))) return fetchImpl(input, init);
+      headers.set('User-Agent', secContactGenericUaText());
+      return fetchImpl(input, Object.assign({}, init, { headers }));
+    }
+    if (agent !== null && agent.trim()) return fetchImpl(input, init);
     if (local === null) local = fallback().trim();
-    if (sec && !local) {
+    if (!local) {
       if (!noticed) { noticed = true; log(`[ notice    ] ${secContactMissingText()}`); }
       throw new Error(secContactMissingText());
     }
-    headers.set('User-Agent', local || secContactGenericUaText());
+    headers.set('User-Agent', local);
     return fetchImpl(input, Object.assign({}, init, { headers }));
   };
   Object.defineProperty(guarded, 'secContactGuard', { value: true });
