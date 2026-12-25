@@ -3642,6 +3642,25 @@ export function dividendHistory(annual: Array<{ year: number; dps: number }>, as
   return { dividendStreak: streak, dividendCut10y: paidInWindow ? cut : null };
 }
 
+/**
+ * The chart of one fund with `listed` set to the day the listing year rule works from: the earlier of meta.firstTradeDate and
+ * the first bar. When that day is in the first five days of January and a date the provider knows (`inceptionDate`,
+ * `inceptionDateFundPage`) is in an earlier calendar year, the fund traded before and the year is complete, so it is kept.
+ * A fund converted or moved mid-year still loses that year: the chart has only a part of it
+ */
+export function dividendListedChart(chart: DividendsChart, row: unknown): DividendsChart {
+  if (!chart.listed) return chart;
+  const day = chart.firstDay && chart.firstDay < chart.listed ? chart.firstDay : chart.listed;
+  const year = Number(day.slice(0, 4));
+  const source = row && typeof row === 'object' ? (row as Record<string, unknown>) : {};
+  // the date is ISO in two brands and text such as `Dec 31 2018` in the others: only its year is read
+  const older = [source.inceptionDate, source.inceptionDateFundPage].some((known) => {
+    const match = typeof known === 'string' ? /\b(?:19|20)\d{2}\b/.exec(known) : null;
+    return match !== null && Number(match[0]) < year;
+  });
+  return { ...chart, listed: older && day.slice(5) <= '01-05' ? `${year - 1}-12-31` : day };
+}
+
 /** The eight keys of one fund from its chart: no wall clock, so a rerun on the same answer gives the same values */
 export function dividendRow(chart: DividendsChart, tolerance?: number): DividendRow {
   const listedYear = chart.listed ? Number(chart.listed.slice(0, 4)) : null;
@@ -3951,7 +3970,7 @@ export async function withDividends<T>(feedRoot: URL | string, funds: T[], optio
       const ticker = tickerOf(rows[i]);
       if (!Object.prototype.hasOwnProperty.call(charts, ticker)) continue;
       const chart = charts[ticker];
-      if (chart) { computed[i] = dividendRow(chart); held[i] = isHeld(chart); }
+      if (chart) { computed[i] = dividendRow(dividendListedChart(chart, rows[i])); held[i] = isHeld(chart); }
       else report(ticker, new Error('Yahoo chart is not a complete daily history'));
     }
   } else if (opts.fetchChart) {
@@ -3974,7 +3993,7 @@ export async function withDividends<T>(feedRoot: URL | string, funds: T[], optio
         try {
           const chart = dividendsFromChart(await fetchChart(swingChartUrl(ticker), ticker));
           if (!chart) throw new Error('Yahoo chart is not a complete daily history');
-          computed[index] = dividendRow(chart);
+          computed[index] = dividendRow(dividendListedChart(chart, rows[index]));
           held[index] = isHeld(chart);
         } catch (error) {
           report(ticker, error);
