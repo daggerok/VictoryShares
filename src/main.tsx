@@ -5753,6 +5753,64 @@ function openSearchGuide(): void {
 setupSearchHint();
 // ---- ui-std search hint: end ----
 
+// ---- ui-std scroll-fade: start (ui-std scroll-fade-block.tsx, ported by scroll-fade.ts) ----
+// Content fades out where it scrolls under a still edge: the table under its head and above the bottom, the lists of the dropdowns, the bodies of the windows
+// (pattern scroll-edge-fade, owner 2026-12-25). CSS: scroll-fade.css. Never edit it in one repo
+
+const SCROLL_FADE_BOXES = '#table-scroll, .ui-modal-body, .guide-body, .scr-table-wrap, .dd-list';
+
+/** Which edges of a box hide something: a scroll lands on whole pixels, so a rest of a pixel is the end. */
+function scrollFadeEdges(top: number, view: number, full: number): { under: boolean; more: boolean } {
+  return { under: top > 1, more: full - view - top > 1 };
+}
+
+function setupScrollFade(): void {
+  const mark = (box: any): void => {
+    const { under, more } = scrollFadeEdges(box.scrollTop, box.clientHeight, box.scrollHeight);
+    box.toggleAttribute('data-under', under);
+    box.toggleAttribute('data-more', more);
+  };
+  // the head stuck in the box and its own scrollbars stay sharp
+  const measure = (box: any): void => {
+    const head: any = box.querySelector(':scope > table > thead');
+    const style = getComputedStyle(box);
+    const px = (value: string): number => parseFloat(value) || 0;
+    box.style.setProperty('--stuck-head', `${head && getComputedStyle(head).position === 'sticky' ? head.offsetHeight : 0}px`);
+    box.style.setProperty('--stuck-foot', `${Math.max(0, box.offsetHeight - box.clientHeight - px(style.borderTopWidth) - px(style.borderBottomWidth))}px`);
+    box.style.setProperty('--bar-w', `${Math.max(0, box.offsetWidth - box.clientWidth - px(style.borderLeftWidth) - px(style.borderRightWidth))}px`);
+    mark(box);
+  };
+  const sizes = new ResizeObserver(() => schedule());
+  let waiting = false;
+  const scan = (): void => {
+    waiting = false;
+    document.querySelectorAll(SCROLL_FADE_BOXES).forEach((box: any) => {
+      if (!box.hasAttribute('data-scroll-fade')) {
+        box.setAttribute('data-scroll-fade', '');
+        sizes.observe(box);
+        const table = box.querySelector(':scope > table');
+        if (table) sizes.observe(table);
+      }
+      measure(box);
+    });
+  };
+  const schedule = (): void => {
+    if (waiting) return;
+    waiting = true;
+    requestAnimationFrame(scan);
+  };
+  // one listener for every box: a scroll does not bubble, but it is captured
+  document.addEventListener('scroll', (event: any) => {
+    if (event.target instanceof Element && event.target.hasAttribute('data-scroll-fade')) mark(event.target);
+  }, { capture: true, passive: true });
+  document.addEventListener('toggle', schedule, true); // a folded part of a window opens
+  new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
+  schedule();
+}
+
+setupScrollFade();
+// ---- ui-std scroll-fade: end ----
+
 // keep init() the last statement: it reads top-level let/const bindings from all over this file, and started in the middle a reload
 // with a saved selection threw "Cannot access ... before initialization" (the catalog never loaded)
 init();

@@ -589,3 +589,19 @@ textarea.ui-input{height:auto;padding:.5rem .75rem;line-height:1.4}
 @media (pointer:coarse){.clear-filters::after{content:'';position:absolute;inset:-.625rem -.25rem}}
 @media (prefers-reduced-motion:reduce){.clear-filters{animation:none;transition:none}}
 /* ui-std clear-filters: end */
+
+/* ui-std scroll-fade: start (ui-std scroll-fade.css, ported by scroll-fade.ts; pattern scroll-edge-fade, owner 2026-12-25: content fades out where it scrolls under a still edge) */
+/* The box itself is masked, so any background behind it fits. The block of main.tsx sets data-under and data-more, the heights of the table head stuck in
+   the box and of its horizontal scrollbar, and the width of its vertical one: these three stay sharp */
+@property --fade-top { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --fade-bottom { syntax: '<length>'; inherits: false; initial-value: 0px; }
+[data-scroll-fade] { transition: --fade-top .25s ease-out, --fade-bottom .25s ease-out; }
+[data-scroll-fade][data-under] { --fade-top: 1rem; }
+[data-scroll-fade][data-more] { --fade-bottom: 1rem; }
+[data-scroll-fade][data-under], [data-scroll-fade][data-more] {
+  --fade-mask: linear-gradient(to bottom, #000 var(--stuck-head, 0px), transparent var(--stuck-head, 0px), #000 calc(var(--stuck-head, 0px) + var(--fade-top)), #000 calc(100% - var(--stuck-foot, 0px) - var(--fade-bottom)), transparent calc(100% - var(--stuck-foot, 0px)), #000 calc(100% - var(--stuck-foot, 0px))), linear-gradient(#000, #000) right / var(--bar-w, 0px) 100% no-repeat;
+  -webkit-mask: var(--fade-mask);
+  mask: var(--fade-mask);
+}
+@media (prefers-reduced-motion: reduce) { [data-scroll-fade] { transition: none; } }
+/* ui-std scroll-fade: end */
