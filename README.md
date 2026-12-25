@@ -79,7 +79,8 @@ One searchable catalog of VictoryShares ETFs. Sort, filter and compare the funds
 
 **Export and tools**
 - `Copy Tickers` copies the tickers of the shown rows
-- `Export .csv` and `Export .txt` save the shown rows of the open tab, the TXT columns are separated by tabs
+- `Export .csv` saves the shown rows of the open tab with all their columns
+- `Export .txt` saves only the tickers of the shown rows, one per line in the shown order, each once. It is off on a table without a `Ticker` column
 - `Upload / Drop N-PORT XML` reads the holdings of a fund from its SEC Form N-PORT-P file in the browser, until the page is reloaded
 - `Blacklist` hides funds from the catalog and the selection
 - `Clear` resets the chosen parts of the saved state, the theme stays
@@ -171,7 +172,8 @@ VictoryShares and Victory Capital Management and the fund names/tickers referenc
 
 **Экспорт и инструменты**
 - `Copy Tickers` копирует тикеры показанных строк
-- `Export .csv` и `Export .txt` сохраняют показанные строки открытой вкладки, в TXT колонки разделены табуляцией
+- `Export .csv` сохраняет показанные строки открытой вкладки со всеми колонками
+- `Export .txt` сохраняет только тикеры показанных строк, по одному в строке в показанном порядке, каждый один раз. Он выключен на таблице без колонки `Ticker`
 - `Upload / Drop N-PORT XML` читает позиции фонда из его файла SEC Form N-PORT-P прямо в браузере, до перезагрузки страницы
 - `Blacklist` скрывает фонды из каталога и из выбранных
 - `Clear` сбрасывает выбранные части сохранённого состояния, тема остаётся
