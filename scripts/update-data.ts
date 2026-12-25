@@ -2676,6 +2676,21 @@ export function range52wColumns(): string[] {
   return ['Close', 'Market Price', 'NAV', 'NAV per Share'];
 }
 
+/** The split-adjusted 1Y range of one fund in ranges.json (price-ranges block) */
+export type Range52wAdjusted = { asOf: string; close: number; low: number; high: number };
+
+/** The 1Y window of `ticker` in a parsed ranges.json; null without the file, the entry or a full year of bars */
+export function range52wAdjusted(doc: unknown, ticker: unknown): Range52wAdjusted | null {
+  const file = doc && typeof doc === 'object' ? (doc as { windows?: unknown; ranges?: unknown }) : {};
+  const at = Array.isArray(file.windows) ? file.windows.indexOf('1Y') : -1;
+  const ranges = file.ranges && typeof file.ranges === 'object' ? (file.ranges as Record<string, unknown>) : {};
+  const entry = typeof ticker === 'string' && Object.prototype.hasOwnProperty.call(ranges, ticker) ? (ranges[ticker] as Record<string, unknown> | null) : null;
+  if (at < 0 || !entry || !Array.isArray(entry.low) || !Array.isArray(entry.high)) return null;
+  const asOf = calendarIso(entry.asOf), close = entry.close, low: unknown = entry.low[at], high: unknown = entry.high[at];
+  if (!asOf || typeof close !== 'number' || typeof low !== 'number' || typeof high !== 'number' || !(close > 0 && low > 0 && high >= low)) return null;
+  return { asOf, close, low, high };
+}
+
 /** The seven `metrics` keys of the 52-week range, all null: a catalog-only row and a fund without history carry this. */
 export function range52wEmpty(): Range52w {
   return { week52Low: null, week52High: null, range52w: null, range52wClose: null, range52wAsOf: null, range52wSince: null, range52wBasis: null };
@@ -2694,8 +2709,15 @@ export function range52wEmpty(): Range52w {
  *   that date (owner: "alternative" - the range since launch with a note); a full window has `range52wSince: null`
  * - `range52wBasis` names the column used. Fewer than two closes give range52wEmpty(); a flat window (high = low) keeps
  *   low and high but `range52w: null`, never a made-up 0 or 50
+ * - Splits (review B-7, IWF 4 for 1 in October 2025): a provider history keeps the prices before a split as they were, so
+ *   the window mixes two scales. `adjusted` is the split-adjusted 1Y range of ranges.json (range52wAdjusted); it is asked
+ *   only when two neighbour closes of the window differ 1.4 times or more. The same low and high there (within 1.2 times):
+ *   a real price move, the history stays. Else its close is on the scale of the last close and at most 14 days away: the
+ *   whole range, close and date come from it (basis `Close`). Else (no entry, a fund under a year old, or on the split day
+ *   an entry from before the split): a jump of 1.8 times or more (a split of 2 for 1 and up) makes low, high and position
+ *   null, never a mix, and the close and its date stay; a smaller one is left as a real move (young leveraged funds)
  */
-export function range52wMetrics(headers: string[], rows: unknown[]): Range52w {
+export function range52wMetrics(headers: string[], rows: unknown[], adjusted?: Range52wAdjusted | null): Range52w {
   const list = Array.isArray(headers) ? headers.map((h) => String(h)) : [];
   const dateHeader = list.indexOf('Date') >= 0 ? 'Date' : list.indexOf('As Of') >= 0 ? 'As Of' : list[0];
   const cell = (row: unknown, header: string): unknown => {
@@ -2728,6 +2750,18 @@ export function range52wMetrics(headers: string[], rows: unknown[]): Range52w {
     let low = window[0].close, high = window[0].close;
     for (let i = 1; i < window.length; i++) { low = Math.min(low, window[i].close); high = Math.max(high, window[i].close); }
     const round = (value: number, digits: number): number => Number(value.toFixed(digits));
+    const apart = (a: number, b: number): number => Math.max(a, b) / Math.min(a, b);
+    let jump = 1;
+    for (let i = 1; i < window.length; i++) jump = Math.max(jump, apart(window[i].close, window[i - 1].close));
+    if (jump >= 1.4 && !(adjusted && apart(low, adjusted.low) < 1.2 && apart(high, adjusted.high) < 1.2)) {
+      const usable = adjusted && apart(last.close, adjusted.close) < 1.2 && Math.abs(Date.parse(`${adjusted.asOf}T00:00:00Z`) - end) <= 14 * 86400000 ? adjusted : null;
+      if (!usable && jump >= 1.8) return { ...range52wEmpty(), range52wClose: round(last.close, 4), range52wAsOf: last.date, range52wBasis: column };
+      if (usable) return {
+        week52Low: usable.low, week52High: usable.high,
+        range52w: usable.high > usable.low ? round(((usable.close - usable.low) / (usable.high - usable.low)) * 100, 2) : null,
+        range52wClose: usable.close, range52wAsOf: usable.asOf, range52wSince: null, range52wBasis: 'Close',
+      };
+    }
     return {
       week52Low: round(low, 4), week52High: round(high, 4),
       range52w: high > low ? round(((last.close - low) / (high - low)) * 100, 2) : null, range52wClose: round(last.close, 4), range52wAsOf: last.date,
@@ -2742,12 +2776,14 @@ export function range52wMetrics(headers: string[], rows: unknown[]): Range52w {
  * (`funds/<T>/history/*.json` under `feedRoot`, the folder of index.json). Call it on the final rows right before
  * index.json is written: updated, unchanged and kept funds all get the range of the history they publish, a row without
  * `dataFile` or without history pages gets range52wEmpty(). A row without a `metrics` object is left as it is. The seven
- * keys go in front of `returnsBasis` and `performanceAsOf`, so those two stay the last keys of `metrics`.
+ * keys go in front of `returnsBasis` and `performanceAsOf`, so those two stay the last keys of `metrics`. The published
+ * ranges.json of `feedRoot` (written by the run before, writePriceRanges comes later) settles a split inside the window.
  */
 export async function withRange52w<T>(feedRoot: URL | string, funds: T[]): Promise<T[]> {
   const fs = await import('node:fs/promises');
   const { pathToFileURL } = await import('node:url');
   const root = feedRoot instanceof URL ? new URL(feedRoot.href.replace(/\/?$/, '/')) : new URL(pathToFileURL(String(feedRoot).replace(/\/?$/, '/')).href); // global URL, also with older @types/node (Amplify)
+  const adjusted: unknown = await fs.readFile(new URL('ranges.json', root), 'utf8').then((text) => JSON.parse(text)).catch(() => null);
   const out: T[] = [];
   for (const fund of Array.isArray(funds) ? funds : []) {
     const row = fund as unknown as Record<string, unknown>;
@@ -2765,7 +2801,7 @@ export async function withRange52w<T>(feedRoot: URL | string, funds: T[]): Promi
         if (!headers.length && Array.isArray(page.headers)) headers = page.headers;
         for (const item of page.rows) rows.push(item);
       }
-      range = range52wMetrics(headers, rows);
+      range = range52wMetrics(headers, rows, range52wAdjusted(adjusted, row.ticker));
     }
     // the range keys go in front of returnsBasis and performanceAsOf, which stay the last two keys (metrics contract)
     const metrics: Record<string, unknown> = {}, old = row.metrics as Record<string, unknown>, tail = ['returnsBasis', 'performanceAsOf'];
