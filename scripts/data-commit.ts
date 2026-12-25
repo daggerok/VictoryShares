@@ -11,6 +11,9 @@
  * Plan: `.claude/docs/plans/data-update-schedule.md` sections 6 and 7. Grown from gex `scripts/data-squash.ts`.
  *
  * ONE CALL DOES, IN THIS ORDER
+ *   0. in GitHub Actions only: a ticker the owner published from TradingView in the last 60 minutes (its stamp in
+ *      <feed>/tradingview.json, written by `update-data.sh --tradingview --publish`) goes back to HEAD: funds/<T>/ and its
+ *      entries in index.json, ranges.json and candles.json. After a rejected push the same is done from the new tip
  *   1. no-op check: every changed JSON file under the given paths is compared with HEAD in canonical form (parsed, our
  *      clock fields removed at any depth, object keys sorted). A file that differs only in our clock is put back
  *      (`git checkout HEAD -- <file>`), so its old stamp stays. Other files (csv, zip, txt) compare by bytes.
@@ -49,7 +52,7 @@
  * =============================================================================
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 
 /** Subjects of the data commits (the data workflows and the local runner write only these). */
@@ -142,7 +145,105 @@ export function scanDepth(after: number): number {
   return Math.max(after * 3, 200);
 }
 
+/** `<feed>/tradingview.json` `{version: 1, tickers: {SCHD: <ISO time>}}`: published from TradingView on the owner's machine */
+export const HOLD_FILE = 'tradingview.json';
+export const HOLD_MS = 60 * 60_000;
+/** A clock a little ahead on the other machine is fine, a stamp far in the future is not a hold. */
+const CLOCK_SKEW_MS = 5 * 60_000;
+
+/** The tickers whose stamp at `ref` is younger than HOLD_MS; anything unreadable is none, the run then keeps its own data. */
+export function heldTickers(cwd: string, ref: string, feed: string, now: Date = new Date()): string[] {
+  const shown = git(cwd, ['show', `${ref}:${feed}/${HOLD_FILE}`]);
+  if (!shown.ok) return [];
+  try {
+    const stamps = (JSON.parse(shown.out) as { tickers?: Record<string, unknown> }).tickers || {};
+    return Object.keys(stamps).filter((t) => {
+      const age = now.getTime() - Date.parse(String(stamps[t]));
+      return /^[A-Z0-9][A-Z0-9.-]*$/.test(t) && age >= -CLOCK_SKEW_MS && age < HOLD_MS;
+    });
+  } catch {
+    return [];
+  }
+}
+
+/** `doc` written the way `like` is: indented JSON, or one top-level key per line with one symbol per line (ranges, candles). */
+function feedText(like: string, doc: Record<string, unknown>): string {
+  const end = like.endsWith('\n') ? '\n' : '';
+  if (!/^\{\n"/.test(like)) {
+    const indent = /^\{\n( +|\t+)"/.exec(like);
+    return JSON.stringify(doc, null, indent ? indent[1] : undefined) + end;
+  }
+  const lines = Object.keys(doc).map((key) => {
+    const value = doc[key];
+    if (key !== 'ranges' && key !== 'candles') return `${JSON.stringify(key)}: ${JSON.stringify(value)}`;
+    const map = value as Record<string, unknown>;
+    const entries = Object.keys(map).map((t) => `${JSON.stringify(t)}: ${JSON.stringify(map[t])}`);
+    return entries.length ? `${JSON.stringify(key)}: {\n${entries.join(',\n')}\n}` : `${JSON.stringify(key)}: {}`;
+  });
+  return `{\n${lines.join(',\n')}\n}${end}`;
+}
+
+/**
+ * Takes the held tickers of one feed back from `ref`: funds/<T>/ and their entries in index.json, ranges.json and
+ * candles.json; every other ticker keeps what the run wrote. Returns how many tickers `ref` had.
+ */
+export function keepHeld(feed: string, held: string[], cwd: string = join(__dirname, '..'), ref = 'HEAD'): number {
+  if (!held.length || !existsSync(join(cwd, feed, 'funds'))) return 0;
+  const before = (name: string): Record<string, unknown> | null => {
+    const shown = git(cwd, ['show', `${ref}:${feed}/${name}`]);
+    return shown.ok ? JSON.parse(shown.out) as Record<string, unknown> : null;
+  };
+  const rewrite = (name: string, edit: (doc: Record<string, any>, old: Record<string, any>) => void) => {
+    const file = join(cwd, feed, name);
+    const old = before(name);
+    if (!old || !existsSync(file)) return;
+    const text = readFileSync(file, 'utf8');
+    const doc = JSON.parse(text) as Record<string, unknown>;
+    const was = JSON.stringify(doc);
+    edit(doc, old);
+    if (JSON.stringify(doc) !== was) writeFileSync(file, feedText(text, doc));
+  };
+  const kept = held.filter((t) => git(cwd, ['ls-tree', ref, '--', `${feed}/funds/${t}`]).out !== '');
+  for (const ticker of kept) {
+    rmSync(join(cwd, feed, 'funds', ticker), { recursive: true, force: true });
+    must(cwd, ['checkout', '-q', ref, '--', `${feed}/funds/${ticker}`]);
+  }
+  rewrite('index.json', (doc, old) => {
+    for (const ticker of kept) {
+      const row = (old.funds || []).find((r: { ticker?: string }) => r.ticker === ticker);
+      if (!row || !Array.isArray(doc.funds)) continue;
+      const at = doc.funds.findIndex((r: { ticker?: string }) => r.ticker === ticker);
+      if (at < 0) doc.funds.splice(old.funds.indexOf(row), 0, row);
+      else doc.funds[at] = row;
+    }
+  });
+  for (const name of ['ranges', 'candles']) {
+    rewrite(`${name}.json`, (doc, old) => {
+      for (const ticker of kept) {
+        if (old[name] && old[name][ticker] !== undefined && doc[name]) doc[name][ticker] = old[name][ticker];
+      }
+    });
+  }
+  // the stamps themselves: an updater that cleans its feed folder must not drop them
+  if (git(cwd, ['cat-file', '-e', `${ref}:${feed}/${HOLD_FILE}`]).ok) must(cwd, ['checkout', '-q', ref, '--', `${feed}/${HOLD_FILE}`]);
+  return kept.length;
+}
+
+/** keepHeld of every named feed, by the stamps at `ref`. */
+function holdFeeds(o: DataCommitOptions, feeds: string[], ref: string): number {
+  let count = 0;
+  for (const feed of feeds.map((p) => p.replace(/\/+$/, ''))) {
+    const held = heldTickers(o.cwd, ref, feed);
+    const n = keepHeld(feed, held, o.cwd, ref);
+    if (n) o.log(`held: ${n} ticker(s) of ${feed} published from TradingView under 60 minutes ago, kept: ${held.join(', ')}`);
+    count += n;
+  }
+  return count;
+}
+
 export interface DataCommitOptions {
+  /** GitHub Actions: leave the tickers of <feed>/tradingview.json alone while their stamp is young */
+  hold?: boolean;
   /** repo root */
   cwd: string;
   /** pathspecs relative to the repo root */
@@ -279,6 +380,8 @@ export function dataCommit(o: DataCommitOptions): DataCommitResult {
   if (current !== o.branch) throw new Error(`the checkout is on '${current || 'detached HEAD'}', not ${o.branch}: refusing to commit data there`);
   const head = must(o.cwd, ['rev-parse', 'HEAD']);
 
+  if (o.hold && !o.dryRun) holdFeeds(o, paths, head);
+
   // 1. no-op check: tracked files that differ from HEAD only in our clock go back to HEAD
   const modified = nulList(git(o.cwd, ['diff', '--name-only', '-z', '--no-renames', '--diff-filter=M', 'HEAD', '--', ...paths]).bytes.toString('utf8'));
   const others = nulList(git(o.cwd, ['diff', '--name-only', '-z', '--no-renames', '--diff-filter=ADT', 'HEAD', '--', ...paths]).bytes.toString('utf8'));
@@ -378,6 +481,16 @@ export function dataCommit(o: DataCommitOptions): DataCommitResult {
       throw new Error(`the data merged with ${o.remote}/${o.branch} fail the check (${errors.length} error(s): ${errors.slice(0, 3).join('; ')}): nothing pushed, the data commit stays local, run the update again`);
     }
     base = onto;
+    // the owner published while this run was working: the tickers held on the new tip stay as they are there
+    if (o.hold && holdFeeds(o, paths, onto)) {
+      must(o.cwd, ['add', '-A', '--', ...paths]);
+      if (git(o.cwd, ['diff', '--cached', '--quiet', onto]).ok) {
+        must(o.cwd, ['reset', '-q', '--keep', onto]);
+        o.log('no data change');
+        return nothing;
+      }
+      must(o.cwd, ['commit', '-q', '--amend', '--no-edit']);
+    }
   }
   throw new Error('push failed 4 times, the data commit stays local');
 }
@@ -399,6 +512,7 @@ export function parseArgs(argv: readonly string[], env: Record<string, string | 
   }
   return {
     paths, volatile, skipCi, push, final,
+    ...((env.GITHUB_ACTIONS ?? '').trim() ? { hold: true } : {}),
     after: parseSquashAfter(env.SQUASH_AFTER),
     branch: (env.SQUASH_BRANCH || env.GITHUB_REF_NAME || 'main').trim(),
     remote: (env.SQUASH_REMOTE || 'origin').trim(),
