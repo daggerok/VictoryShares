@@ -4540,11 +4540,11 @@ function tickerColumn(headers: string[]): number {
   return headers.findIndex(header => /^ticker$/i.test(String(header).trim()));
 }
 
-/** Tickers of the rows: blank and dash cells out, each once, sorted. */
+/** Tickers of the rows in their order: blank and dash cells out, each once. */
 function tickerValues(rows: string[][], column: number): string[] {
   if (column < 0) return [];
   const values = rows.map(row => String(row[column] ?? '').trim()).filter(value => value && !/^(-+|—|–|n\/a)$/i.test(value));
-  return Array.from(new Set(values)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  return Array.from(new Set(values));
 }
 
 /** Headers of the open detail table, without building its rows. */
@@ -4561,12 +4561,16 @@ function tabHeaders(): string[] {
   return entry ? entry.headers : [];
 }
 
-/** Copy Tickers is off on a detail tab whose table has no Ticker column. */
+/** Copy Tickers and Export .txt are off on a detail tab whose table has no Ticker column. */
 function renderTableActions(): void {
   if (el.resetBtn.disabled) return; // the catalog is not loaded yet
   const off = isDetailTab(state.activeTab) && tickerColumn(tabHeaders()) < 0;
   el.copyBtn.disabled = off;
   el.copyBtn.title = off ? 'This table has no Ticker column' : '';
+  const txt = el.exportTxtBtn;
+  if (!txt.dataset.about) txt.dataset.about = txt.title; // the tooltip of index.html, kept for the Guide while the item is off
+  txt.disabled = off;
+  txt.title = off ? 'This table has no Ticker column' : txt.dataset.about;
 }
 
 /** The sheet of the open tab while it still has pages to fetch, else null. */
@@ -4653,11 +4657,17 @@ function showCopied(): void {
   setTimeout(() => { el.copyBtn.textContent = 'Copy Tickers'; }, 1000);
 }
 
-function currentTickers(): string[] {
-  if (state.activeTab === 'watchlist') return watchlistTickers(getVisibleWatchlistRows()).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  if (!isDetailTab(state.activeTab)) return filteredCatalogFunds().map(fund => fund.ticker).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+/** The tickers of the shown rows in the shown order, each once (Export .txt). */
+function shownTickers(): string[] {
+  if (state.activeTab === 'watchlist') return watchlistTickers(getVisibleWatchlistRows());
+  if (!isDetailTab(state.activeTab)) return filteredCatalogFunds().map(fund => fund.ticker);
   const data = currentExportRows();
   return tickerValues(data.rows, tickerColumn(data.headers));
+}
+
+/** The same tickers sorted by name (Copy Tickers). */
+function currentTickers(): string[] {
+  return shownTickers().sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 }
 
 function copyTickers(): void {
@@ -4692,9 +4702,10 @@ function exportCsv(): void {
 
 function exportTxt(): void {
   void loadWholeSheet().then(ok => {
-    const exportData = currentExportRows();
-    if (!ok || !exportData.rows.length) return;
-    downloadText(exportData.rows.map(row => row.join('\t')).join('\n'), exportFileName(exportData.scope, 'txt'), 'text/plain;charset=utf-8;');
+    if (!ok) return;
+    const values = shownTickers();
+    if (!values.length) { tableActionNote('The shown rows have no tickers, so nothing was saved.', 6000); return; }
+    downloadText(values.join('\n'), exportFileName(currentExportRows().scope, 'txt'), 'text/plain;charset=utf-8;');
   });
 }
 // ---- ui-std table-actions: end ----
@@ -5297,12 +5308,10 @@ function guideCommonTopics(): Record<string, GuideTopic> {
   const items: any[] = panel ? Array.from(panel.querySelectorAll('[role="menuitem"]')) : [];
   const said: Record<string, string> = {
     'copy-btn': 'copies the tickers of the rows the table shows, after the search and the filters.',
-    'export-csv-btn': 'downloads the shown rows as a CSV file, in the shown order, starting with the # column.',
-    'export-txt-btn': 'downloads the tickers of the shown rows as a text file, one per line.',
   };
   const lines = items.map(item => {
     const label = String(item.textContent || '').replace(/\s+/g, ' ').trim();
-    const about = said[item.id] || String(item.getAttribute('title') || '').trim();
+    const about = said[item.id] || String(item.getAttribute('data-about') || item.getAttribute('title') || '').trim(); // data-about: the tooltip of an item that is off right now
     return about ? `${label}: ${about}` : label;
   });
   return {
