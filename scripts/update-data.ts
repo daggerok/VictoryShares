@@ -2715,8 +2715,10 @@ export function range52wEmpty(): Range52w {
  *   only when two neighbour closes of the window differ 1.4 times or more. The same low and high there (within 1.2 times):
  *   a real price move, the history stays. Else its close is on the scale of the last close and at most 14 days away: the
  *   whole range, close and date come from it (basis `Close`). Else (no entry, a fund under a year old, or on the split day
- *   an entry from before the split): a jump of 1.8 times or more (a split of 2 for 1 and up) makes low, high and position
- *   null, never a mix, and the close and its date stay; a smaller one is left as a real move (young leveraged funds)
+ *   an entry from before the split): a jump of more than 3 times leaves the days on the scale of the last close
+ *   (onOneScale, review B-21) and `range52wSince` names the first of them; a jump of 1.8 times or more that is still there
+ *   (a split of 2 for 1 and up) makes low, high and position null, never a mix, and the close and its date stay; a
+ *   smaller one is left as a real move (young leveraged funds)
  */
 export function range52wMetrics(headers: string[], rows: unknown[], adjusted?: Range52wAdjusted | null): Range52w {
   const list = Array.isArray(headers) ? headers.map((h) => String(h)) : [];
@@ -2746,16 +2748,28 @@ export function range52wMetrics(headers: string[], rows: unknown[], adjusted?: R
     const last = points[points.length - 1];
     const end = Date.UTC(Number(last.date.slice(0, 4)), Number(last.date.slice(5, 7)) - 1, Number(last.date.slice(8, 10)));
     const start = new Date(end - 364 * 86400000).toISOString().slice(0, 10);
-    const window = points.filter((p) => p.date >= start);
+    let window = points.filter((p) => p.date >= start);
     if (window.length < 2) continue;
-    let low = window[0].close, high = window[0].close;
-    for (let i = 1; i < window.length; i++) { low = Math.min(low, window[i].close); high = Math.max(high, window[i].close); }
+    let low = 0, high = 0, jump = 1, since = points[0].date > start ? points[0].date : null;
     const round = (value: number, digits: number): number => Number(value.toFixed(digits));
     const apart = (a: number, b: number): number => Math.max(a, b) / Math.min(a, b);
-    let jump = 1;
-    for (let i = 1; i < window.length; i++) jump = Math.max(jump, apart(window[i].close, window[i - 1].close));
+    const measure = (): void => {
+      low = high = window[0].close;
+      jump = 1;
+      for (let i = 1; i < window.length; i++) {
+        low = Math.min(low, window[i].close); high = Math.max(high, window[i].close);
+        jump = Math.max(jump, apart(window[i].close, window[i - 1].close));
+      }
+    };
+    measure();
     if (jump >= 1.4 && !(adjusted && apart(low, adjusted.low) < 1.2 && apart(high, adjusted.high) < 1.2)) {
       const usable = adjusted && apart(last.close, adjusted.close) < 1.2 && Math.abs(Date.parse(`${adjusted.asOf}T00:00:00Z`) - end) <= 14 * 86400000 ? adjusted : null;
+      const kept = !usable && jump > 3 ? onOneScale(points) : [];
+      if (kept.length > 1) {
+        window = kept.filter((p) => p.date >= start);
+        since = kept[0].date > start ? kept[0].date : null;
+        measure();
+      }
       if (!usable && jump >= 1.8) return { ...range52wEmpty(), range52wClose: round(last.close, 4), range52wAsOf: last.date, range52wBasis: column };
       if (usable) return {
         week52Low: usable.low, week52High: usable.high,
@@ -2766,7 +2780,7 @@ export function range52wMetrics(headers: string[], rows: unknown[], adjusted?: R
     return {
       week52Low: round(low, 4), week52High: round(high, 4),
       range52w: high > low ? round(((last.close - low) / (high - low)) * 100, 2) : null, range52wClose: round(last.close, 4), range52wAsOf: last.date,
-      range52wSince: points[0].date > start ? points[0].date : null,
+      range52wSince: since,
       range52wBasis: column,
     };
   }
@@ -2933,6 +2947,42 @@ export function swingEmpty(): SwingRow {
   return { pctFrom52wHigh: null, athPrice: null, athDate: null, athBasis: null, pctFromAth: null, volatility1y: null, sigmaFromMean60d: null, high60d: null, low60d: null };
 }
 
+/**
+ * The days on the price scale of the last one, in date order (review B-21): Yahoo leaves some old prices unadjusted for a
+ * split (Amplify TACK: 308.46 on 2026-04-17, 30.77 on 2026-04-20) and serves bad days (Tema CANC: 3.64 and 3.04, then
+ * 24.71). Two neighbour closes more than 3 times apart are a change of scale, read from the last day back:
+ * - prices that are back within 31 days are bad days: only those days go (VanEck HAP: 31.77, 7.73, 31.71)
+ * - prices that do not come back are another scale: every day before the jump goes
+ * - February 5 and 6 2018 stay: the inverse volatility funds really lost over 80% (ProShares SVXY)
+ * - a gap of more than 31 days without prices is no jump, whatever the two closes are
+ * Checked on 2026-12-24 on the Yahoo chart of all 2,733 funds: it changes XDEF, TACK, IBCA and CANC, each on a wrong price
+ */
+export function onOneScale<T extends { date: string; close: number }>(days: T[]): T[] {
+  const list = (Array.isArray(days) ? days : []).filter((d) => d && typeof d.date === 'string' && swingIsPositive(d.close));
+  list.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const kept: T[] = [];
+  let next: T | null = null, away = false;
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const day = list[i];
+    if (next) {
+      const real = next.date === '2018-02-05' || next.date === '2018-02-06';
+      const late = Date.parse(`${next.date}T00:00:00Z`) - Date.parse(`${day.date}T00:00:00Z`) > 31 * 86400000;
+      if (away && late) break;
+      const far = !real && !late && Math.max(day.close, next.close) / Math.min(day.close, next.close) > 3;
+      away = far;
+      if (far) continue;
+    }
+    kept.push(day);
+    next = day;
+  }
+  return kept.reverse();
+}
+
+/** False when onOneScale cut more than 31 days off the start: a return since the first kept day is not one since inception */
+export function scaleReachesStart(days: Array<{ date: string }>, kept: Array<{ date: string }>): boolean {
+  return days.length > 0 && kept.length > 0 && Date.parse(`${kept[0].date}T00:00:00Z`) - Date.parse(`${days[0].date}T00:00:00Z`) <= 31 * 86400000;
+}
+
 /** Sorted by date, one close per date (the last one read wins), positive closes only. */
 function swingSorted(days: SwingDay[]): SwingDay[] {
   const byDate: Record<string, number> = {};
@@ -2951,9 +3001,10 @@ function swingSorted(days: SwingDay[]): SwingDay[] {
  * The swing keys of one fund from its daily closes (any order). The price is the last close: every brand reads the same
  * kind of series, so a rerun on the same closes publishes the same values. pctFrom52wHigh compares it with the highest
  * close of the last 52 weeks (364 days up to the last close, the window of the range-52w block) of the same series.
+ * Only the days on the price scale of the last close count (onOneScale), `athBasis` names the first of them.
  */
 export function swingRow(days: SwingDay[]): SwingRow {
-  const sorted = swingSorted(days);
+  const sorted = onOneScale(swingSorted(days));
   if (!sorted.length) return swingEmpty();
   const last = sorted[sorted.length - 1];
   const end = Date.UTC(Number(last.date.slice(0, 4)), Number(last.date.slice(5, 7)) - 1, Number(last.date.slice(8, 10)));
@@ -3095,12 +3146,13 @@ export async function withSwing<T>(feedRoot: URL | string, funds: T[], options?:
         try {
           const days = swingDaysFromChart(await fetchChart(swingChartUrl(ticker), ticker));
           if (!days || !days.length) throw new Error('Yahoo chart returned no daily closes');
+          if (days.length > 1 && onOneScale(days).length < 2) throw new Error('Yahoo chart has one close on the current price scale');
           const row = swingRow(days);
           // a truncated `max` answer (Yahoo served 2 bars on 2026-10-29) never shrinks the ATH history: a series that starts
           // more than 31 days after the published one is a failed source
           const old = published(before[ticker]) || published(rows[index]);
           const since = old && typeof old.athBasis === 'string' ? /(\d{4}-\d{2}-\d{2})$/.exec(old.athBasis) : null;
-          const first = row.athBasis ? row.athBasis.slice(-10) : '';
+          const first = days[0].date;
           if (since && first && Date.parse(`${first}T00:00:00Z`) - Date.parse(`${since[1]}T00:00:00Z`) > 31 * 86400000) throw new Error(`Yahoo chart starts ${first}, after the published history since ${since[1]}`);
           computed[index] = row;
         } catch (error) {
@@ -3132,7 +3184,9 @@ export async function withSwing<T>(feedRoot: URL | string, funds: T[], options?:
         if (!headers.length && Array.isArray(page.headers)) headers = page.headers;
         for (const item of page.rows) sheet.push(item);
       }
-      computed[i] = swingRow(swingDaysFromHistory(headers, sheet));
+      const days = swingDaysFromHistory(headers, sheet);
+      // one close on the current price scale (a bad last day): the row keeps its published keys
+      computed[i] = days.length > 1 && onOneScale(days).length < 2 ? published(rows[i]) : swingRow(days);
     }
   }
   const out: T[] = [];
@@ -3906,7 +3960,8 @@ export async function withDividends<T>(feedRoot: URL | string, funds: T[], optio
 // No top-level consts (the block sits after `await main()`), no wall clock in any formula: a rerun on the same answers
 // gives the same values. Horizons start on the calendar date H years before the last bar (Feb 29 -> Feb 28); Stocks
 // `priceReturns` steps back H × 365.25 days, so the two pick the same bar unless a bar sits on the day in between.
-export type BenchSeries = { dates: string[]; close: number[]; adj: number[] };
+// `fromStart: false`: days on another price scale were cut off the start (onOneScale), so there is no return since inception.
+export type BenchSeries = { dates: string[]; close: number[]; adj: number[]; fromStart?: boolean };
 
 /** The 32 benchmark keys of an index row's `metrics`, in key order; a key left out means "keep the published value" */
 export type BenchmarkRow = Record<string, number | string | null>;
@@ -4005,7 +4060,8 @@ function benchStart(dates: string[], years: number): number | null {
  * The Yahoo daily chart answer (text or parsed JSON, swingChartUrl) as a close and adjusted-close series. Null (a failed
  * source) under the rules of dividendsFromChart: no result, bars other than daily, no finite `meta.firstTradeDate`, first bar
  * more than 31 days after it; and when `indicators.adjclose[0].adjclose` is missing or fewer than 2 bars have both closes
- * finite and positive. The date of a bar is the UTC day of its timestamp; a repeated day keeps the later bar
+ * finite and positive. The date of a bar is the UTC day of its timestamp; a repeated day keeps the later bar. Only the days
+ * on the price scale of the last close are kept (onOneScale), fewer than 2 of them are a failed source too
  */
 export function benchSeriesFromChart(payload: unknown): BenchSeries | null {
   let json: unknown = payload;
@@ -4046,7 +4102,13 @@ export function benchSeriesFromChart(payload: unknown): BenchSeries | null {
     if (n && out.dates[n - 1] > date) continue; // out of order: never rewrite the past
     out.dates.push(date); out.close.push(close); out.adj.push(adj);
   }
-  return out.dates.length >= 2 ? out : null;
+  const days = out.dates.map((date, i) => ({ date, close: out.close[i], adj: out.adj[i] }));
+  const kept = onOneScale(days);
+  if (kept.length < 2) return null;
+  if (kept.length === days.length) return out;
+  const cut: BenchSeries = { dates: kept.map((day) => day.date), close: kept.map((day) => day.close), adj: kept.map((day) => day.adj) };
+  if (!scaleReachesStart(days, kept)) cut.fromStart = false;
+  return cut;
 }
 
 /** The dates present in both series, with both closes of each */
@@ -4183,7 +4245,7 @@ export function benchmarkRow(fund: BenchSeries, benchmarks: Benchmarks): Benchma
     }
     all[`maxDrawdown${horizons[h]}y`] = dd;
   }
-  all.perfSi = d.length >= 253 ? benchRound((fund.close[end] / fund.close[0] - 1) * 100) : null;
+  all.perfSi = d.length >= 253 && fund.fromStart !== false ? benchRound((fund.close[end] / fund.close[0] - 1) * 100) : null;
   let asOf: string | null = null;
   const tickers = benchmarkTickers();
   for (let i = 0; i < tickers.length; i += 1) {
@@ -4374,7 +4436,8 @@ export function priceRangesOf(days: Array<{ date: string; close: number }>): Pri
  * every answer also fills `seen[ticker]` with the fund's entry, null for an answer that is no daily series (weekly bars, no
  * result, not JSON, under 2 closes) or a truncated one (first bar more than 31 days after `meta.firstTradeDate` when the
  * answer has it). The payload goes back untouched; only the entry is kept, never the series; a rejected fetch stores
- * nothing and rethrows
+ * nothing and rethrows. Days on another price scale than the last close (onOneScale) are left out with one `[ scale     ]`
+ * line (console.warn, visible without VERBOSE); `since` stays the first bar of the chart, a window before the change is null
  */
 export function priceRangesTap(fetchChart: (url: string, ticker: string) => Promise<unknown>): { fetchChart: (url: string, ticker: string) => Promise<unknown>; seen: Record<string, PriceRangesEntry | null> } {
   const seen: Record<string, PriceRangesEntry | null> = {};
@@ -4383,7 +4446,14 @@ export function priceRangesTap(fetchChart: (url: string, ticker: string) => Prom
     fetchChart: async (url: string, ticker: string): Promise<unknown> => {
       const payload = await fetchChart(url, ticker);
       const days = swingDaysFromChart(payload);
-      let entry = days ? priceRangesOf(days) : null;
+      const kept = days ? onOneScale(days) : [];
+      let entry = days ? priceRangesOf(kept) : null;
+      if (days && kept.length < days.length) {
+        const gone = days.filter((day) => kept.indexOf(day) < 0);
+        const bad = gone[gone.length - 1], after = kept.filter((day) => day.date > bad.date)[0];
+        console.warn(`[ ${'scale'.padEnd(9)} ] ${ticker}: ${gone.length} days from ${gone[0].date} to ${bad.date} are on another price scale (${bad.close.toFixed(2)}, then ${after.close.toFixed(2)} on ${after.date}): left out of the metrics`);
+        if (entry) entry.since = days[0].date;
+      }
       if (entry) {
         let json: unknown = payload;
         if (typeof payload === 'string') {
@@ -4507,8 +4577,8 @@ export async function writePriceRanges(feedRoot: URL | string, funds: unknown[],
 /** One candle: [period start, lowest daily close, highest daily close, close of its last bar] */
 export type CandlesCandle = [string, number, number, number];
 
-/** One symbol of candles.json: the last bar, the first bar, three candles per timeframe (oldest first, null = no bars) and the ATH before the previous and the current month */
-export type CandlesEntry = { asOf: string; close: number; since: string; D: Array<CandlesCandle | null>; W: Array<CandlesCandle | null>; M: Array<CandlesCandle | null>; Q: Array<CandlesCandle | null>; Y: Array<CandlesCandle | null>; ath: Array<[number, string] | null> };
+/** One symbol of candles.json: the last bar, the first bar, three candles per timeframe (oldest first, null = no bars) and the ATH before the previous and the current month; `chartSince` is never published */
+export type CandlesEntry = { asOf: string; close: number; since: string; D: Array<CandlesCandle | null>; W: Array<CandlesCandle | null>; M: Array<CandlesCandle | null>; Q: Array<CandlesCandle | null>; Y: Array<CandlesCandle | null>; ath: Array<[number, string] | null>; chartSince?: string };
 
 /** Timeframe names in file order */
 export function candleTimeframes(): string[] {
@@ -4609,7 +4679,8 @@ export function candlesOf(days: Array<{ date: string; close: number }>): Candles
  * every answer also fills `seen[ticker]` with the fund's entry, null for an answer that is no daily series (weekly bars, no
  * result, not JSON, under 2 closes) or a truncated one (first bar more than 31 days after `meta.firstTradeDate` when the
  * answer has it). The payload goes back untouched; only the entry is kept, never the series; a rejected fetch stores
- * nothing and rethrows
+ * nothing and rethrows. Days on another price scale than the last close are left out (onOneScale), `chartSince`
+ * then holds the first bar of the chart
  */
 export function candlesTap(fetchChart: (url: string, ticker: string) => Promise<unknown>): { fetchChart: (url: string, ticker: string) => Promise<unknown>; seen: Record<string, CandlesEntry | null> } {
   const seen: Record<string, CandlesEntry | null> = {};
@@ -4618,7 +4689,8 @@ export function candlesTap(fetchChart: (url: string, ticker: string) => Promise<
     fetchChart: async (url: string, ticker: string): Promise<unknown> => {
       const payload = await fetchChart(url, ticker);
       const days = swingDaysFromChart(payload);
-      let entry = days ? candlesOf(days) : null;
+      let entry = days ? candlesOf(onOneScale(days)) : null;
+      if (entry && days && entry.since > days[0].date) entry.chartSince = days[0].date;
       if (entry) {
         let json: unknown = payload;
         if (typeof payload === 'string') {
@@ -4628,7 +4700,7 @@ export function candlesTap(fetchChart: (url: string, ticker: string) => Promise<
         const result = chart && Array.isArray(chart.result) && chart.result[0] && typeof chart.result[0] === 'object' ? (chart.result[0] as Record<string, unknown>) : {};
         const meta = result.meta && typeof result.meta === 'object' ? (result.meta as Record<string, unknown>) : {};
         const listed = meta.firstTradeDate;
-        if (typeof listed === 'number' && Number.isFinite(listed) && Date.parse(`${entry.since}T00:00:00Z`) - listed * 1000 > 31 * 86400000) entry = null;
+        if (typeof listed === 'number' && Number.isFinite(listed) && Date.parse(`${entry.chartSince || entry.since}T00:00:00Z`) - listed * 1000 > 31 * 86400000) entry = null;
       }
       seen[ticker] = entry;
       return payload;
@@ -4699,10 +4771,11 @@ export async function writeCandles(feedRoot: URL | string, funds: unknown[], opt
       const since = before && typeof before.since === 'string' ? Date.parse(`${before.since}T00:00:00Z`) : NaN;
       if (!fresh) {
         if (opts.onError) opts.onError(ticker, new Error('Yahoo chart is not a complete daily close series'));
-      } else if (Number.isFinite(since) && Date.parse(`${fresh.since}T00:00:00Z`) - since > 31 * 86400000) {
+      } else if (Number.isFinite(since) && Date.parse(`${fresh.chartSince || fresh.since}T00:00:00Z`) - since > 31 * 86400000) {
         if (opts.onError) opts.onError(ticker, new Error(`Yahoo chart starts ${fresh.since}, after the published candles since ${String(before ? before.since : '')}`));
       } else {
-        entry = fresh;
+        const { chartSince: _chart, ...rest } = fresh; // the start of the chart only settles the check above
+        entry = rest;
       }
     }
     if (entry) candles[ticker] = entry;
