@@ -1,4 +1,6 @@
 /// <reference types="bun" />
+/// <reference lib="esnext" />
+import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,7 +18,7 @@ import {
 // ---------------------------------------------------------------------------
 // Shared setup: clean environment, pinned TZ, restored fetch / exit code / console / clock
 // ---------------------------------------------------------------------------
-const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+const read = (path: string) => readFileSync(new URL(`../${path}`, pathToFileURL(__filename).href), 'utf8');
 const configFile = (): Record<string, string> => JSON.parse(read('scripts/update-data.config.json'));
 const realFetch = globalThis.fetch;
 const realExitCode = process.exitCode;

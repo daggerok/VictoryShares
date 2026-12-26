@@ -1,11 +1,12 @@
 #!/usr/bin/env bun
 /// <reference types="bun" />
+/// <reference lib="esnext" />
 import { createHash } from 'node:crypto';
 import { appendFile, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { readFile as outputReadFile, readdir as outputReadDir } from 'node:fs/promises';
 import { createHash as outputCreateHash } from 'node:crypto';
 import { join as outputJoin } from 'node:path';
-import { fileURLToPath as outputFileURLToPath } from 'node:url';
+import { fileURLToPath as outputFileURLToPath, pathToFileURL } from 'node:url';
 
 
 // --- TLS trust store (identical in every ETF repo) ---
@@ -63,7 +64,6 @@ type SheetRow = Record<string, string>;
 // adjCloseRaw: Yahoo's unrounded value, only used to tell float noise from a real change (never persisted).
 type ChartDay = { date: string; close: number | null; adjClose: number | null; dividend: number | null; adjCloseRaw?: number | null };
 type PageManifest = { pages: string[]; pageSize: number; totalRows: number; asOfDate: string | null; source: string };
-type FundSnapshot = { digest: string; meta: JsonRecord };
 
 const ISSUER_LIST_PAGE = 'https://www.vcm.com/products/victoryshares-etfs/victoryshares-etfs-list';
 const ISSUER_OVERVIEW_PAGE = 'https://www.vcm.com/products-fa/victoryshares-etfs';
@@ -72,7 +72,7 @@ const VCM_API = 'https://investorapi.vcm.com/search/product';
 const SEC_MF_TICKERS = 'https://www.sec.gov/files/company_tickers_mf.json';
 const SEC_COMPANY_TICKERS = 'https://www.sec.gov/files/company_tickers.json';
 const YAHOO_CHART = 'https://query1.finance.yahoo.com/v8/finance/chart';
-const DEFAULT_API_ROOT = new URL('../api/victoryshares/', import.meta.url);
+const DEFAULT_API_ROOT = new URL('../api/victoryshares/', pathToFileURL(__filename).href);
 let apiRoot = DEFAULT_API_ROOT;
 /** Redirect every read and write (tests only; the production output directory is fixed). */
 export function useApiRoot(url: URL): void { apiRoot = url; }
@@ -179,11 +179,11 @@ function outputConfigEntries(config: Record<string, any>): [string, string][] {
     } else if (['AUM', 'TER', 'DIVIDEND_YIELD', 'SEC_YIELD'].includes(name)) {
       values.set(name, range(value));
     } else {
-      values.set(name, value instanceof Set ? [...value].join(',') || 'all' : Array.isArray(value) ? value.join(',') || 'all' : outputClean(value));
+      values.set(name, value instanceof Set ? Array.from(value).join(',') || 'all' : Array.isArray(value) ? value.join(',') || 'all' : outputClean(value));
     }
   }
   const first = ['MAX_FETCHES', 'REQUEST_SLEEP', 'CONCURRENCY'];
-  return [...values].sort(([a], [b]) => {
+  return Array.from(values).sort(([a], [b]) => {
     const ai = first.indexOf(a), bi = first.indexOf(b);
     return (ai < 0 ? first.length : ai) - (bi < 0 ? first.length : bi) || a.localeCompare(b);
   });
@@ -366,7 +366,7 @@ function outputCreateReporter(root: URL | string, total: number) {
     /** First [ done ] line: the statuses of every fund line this reporter printed. */
     summary(startedAt: number): string {
       const order = ['updated', 'unchanged', 'kept', 'skipped', 'failed'];
-      const statuses = [...order, ...[...tally.keys()].filter(status => !order.includes(status))];
+      const statuses = [...order, ...Array.from(tally.keys()).filter(status => !order.includes(status))];
       return `[ done      ] ${completed} fund${completed === 1 ? '' : 's'}: ${statuses.map(status => `${tally.get(status) ?? 0} ${status}`).join(', ')} in ${((Date.now() - startedAt) / 1000).toFixed(1)}s`;
     },
   };
@@ -381,7 +381,7 @@ function createRunReporter(total: number) {
   const reporter = outputCreateReporter(apiRoot, total);
   const counts = { completed: 0, failures: 0, updated: 0, unchanged: 0 };
   return {
-    async result(ticker: string, before: FundSnapshot, meta: JsonRecord, status?: string, reason = ''): Promise<void> {
+    async result(ticker: string, before: OutputFund, meta: JsonRecord, status?: string, reason = ''): Promise<void> {
       const final = status ?? (before.digest === (await outputInspectFund(apiRoot, ticker)).digest ? 'unchanged' : 'updated');
       counts.completed++;
       if (final === 'failed') counts.failures++;
@@ -529,7 +529,7 @@ export type ControlName = (typeof CONTROL_NAMES)[number];
 // environment layer; the plain name wins when both are set, and an explicitly empty alias counts as set.
 export const ENV_ALIASES: Record<string, string[]> = { HISTORY_PAGE_SIZE: ['HISTORICAL_PAGE_SIZE'] };
 export const envNames = (key: string): string[] => [key, `VICTORYSHARES_${key}`, ...(ENV_ALIASES[key] ?? [])];
-export const CONFIG_FILE_URL = new URL('./update-data.config.json', import.meta.url);
+export const CONFIG_FILE_URL = new URL('./update-data.config.json', pathToFileURL(__filename).href);
 
 export function resolveControls(
   file: unknown = {},
@@ -685,7 +685,7 @@ export function parseDistributionPayload(payload: unknown): { headers: string[];
   return { headers, rows, frequency: inferFrequency(dated.map(item => item.date)), latest: amount && amount > 0 ? amount : null, date: latest?.date ?? null };
 }
 export function inferFrequency(isoDates: string[]): string | null {
-  const dates = [...new Set(isoDates.filter(value => /^\d{4}-\d{2}-\d{2}$/.test(value)))].sort();
+  const dates = Array.from(new Set(isoDates.filter(value => /^\d{4}-\d{2}-\d{2}$/.test(value)))).sort();
   if (dates.length < 2) return null;
   const gaps = dates.slice(1).map((date, i) => (Date.parse(`${date}T00:00:00Z`) - Date.parse(`${dates[i]}T00:00:00Z`)) / 86400000).filter(n => n > 0);
   if (!gaps.length) return null;
@@ -847,7 +847,7 @@ function planManifest(plan: PagePlan): PageManifest {
 }
 async function writePlanPages(ticker: string, plan: PagePlan): Promise<void> {
   const dir = new URL(`funds/${ticker}/`, apiRoot);
-  for (const [index, chunk] of buildPages(plan.rows, plan.size).entries()) {
+  for (const [index, chunk] of Array.from(buildPages(plan.rows, plan.size).entries())) {
     await writeJsonIfChanged(new URL(pageFile(plan.kind, index), dir), { headers: plan.headers, rows: chunk, asOfDate: plan.asOfDate });
   }
 }
@@ -1364,7 +1364,7 @@ export async function runUpdate(controls: Record<string, string>, options: { dea
   }
   const catalogRead = catalog.length > 0;
   const usingCachedCatalog = !catalogRead;
-  if (usingCachedCatalog) catalog = [...previous.values()].map(cachedFundFromIndex).filter(fund => Boolean(fund.ticker));
+  if (usingCachedCatalog) catalog = Array.from(previous.values()).map(cachedFundFromIndex).filter(fund => Boolean(fund.ticker));
   if (!catalog.length) throw new Error('No current or previously published catalog is available');
 
   const liveTickers = new Set(catalog.map(fund => fund.ticker));
@@ -1373,7 +1373,7 @@ export async function runUpdate(controls: Record<string, string>, options: { dea
   let droppedFunds: string[] = [];
   if (catalogRead) {
     const published = withoutStalePlaceholders(Array.from(previous.values()) as FundSelectionRow[], Array.from(liveTickers));
-    const absent = [...previous.keys()].filter(ticker => !liveTickers.has(ticker) && published.some(row => row.ticker === ticker)).sort();
+    const absent = Array.from(previous.keys()).filter(ticker => !liveTickers.has(ticker) && published.some(row => row.ticker === ticker)).sort();
     // A closed fund the issuer no longer lists keeps its published row and files: closed funds are never pruned.
     const closedAbsent = absent.filter(ticker => closedFund(CLOSED_FUNDS, ticker) !== null);
     for (const ticker of closedAbsent) catalog.push(cachedFundFromIndex(previous.get(ticker) as JsonRecord));
@@ -1420,9 +1420,9 @@ export async function runUpdate(controls: Record<string, string>, options: { dea
   const selectedByTicker = withoutClosedFunds(config.tickers.size ? eligible.filter(fund => config.tickers.has(fund.ticker)) : eligible, fund => fund.ticker, CLOSED_FUNDS);
   outputPrintFilter(selectedByTicker.length, catalog.length, filtersDeferred);
   if (config.tickers.size) {
-    const missing = [...config.tickers].filter(ticker => !catalog.some(fund => fund.ticker === ticker));
+    const missing = Array.from(config.tickers).filter(ticker => !catalog.some(fund => fund.ticker === ticker));
     if (missing.length) throw new Error(`Requested ticker(s) not in VCM catalog: ${missing.join(', ')}`);
-    const filtered = [...config.tickers].filter(ticker => catalog.some(fund => fund.ticker === ticker && !eligible.includes(fund)));
+    const filtered = Array.from(config.tickers).filter(ticker => catalog.some(fund => fund.ticker === ticker && !eligible.includes(fund)));
     if (filtered.length) throw new Error(`Requested ticker(s) were excluded by configured filters: ${filtered.join(', ')}`);
   }
   const rotating = !config.tickers.size && config.maxFetches > 0 && selectedByTicker.length > config.maxFetches;
@@ -1525,7 +1525,7 @@ export async function main(env: Record<string, string | undefined> = process.env
   }
 }
 
-if (import.meta.main) {
+if (require.main === module) {
   main().catch(error => { console.error(`[ done      ] fatal: ${errorText(error)}`); process.exitCode = 1; });
 }
 
