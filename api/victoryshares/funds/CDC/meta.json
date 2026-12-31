@@ -31,24 +31,24 @@
   "gross": 0.37
  },
  "nav": {
-  "display": "$75.65",
-  "value": 75.65,
-  "asOfDate": "Dec 24 2026",
-  "change": 0.78
+  "display": "$75.75",
+  "value": 75.75,
+  "asOfDate": "Dec 29 2026",
+  "change": -0.02
  },
  "marketPrice": {
-  "display": "$75.60",
-  "value": 75.5982,
-  "asOfDate": "Dec 24 2026"
+  "display": "$75.77",
+  "value": 75.7653,
+  "asOfDate": "Dec 29 2026"
  },
  "premiumDiscount": {
-  "display": "0.02%",
-  "value": 0.021
+  "display": "0.00%",
+  "value": 0.0033
  },
  "aum": {
-  "display": "$722.50M",
-  "value": 722496816.01,
-  "asOfDate": "Dec 24 2026",
+  "display": "$723.39M",
+  "value": 723389023.92,
+  "asOfDate": "Dec 29 2026",
   "source": "VCM ETF catalog / Overview JSON"
  },
  "yields": {
@@ -1543,7 +1543,7 @@
   ],
   "pageSize": 250,
   "totalRows": 102,
-  "asOfDate": "2026-12-28",
+  "asOfDate": "2026-12-30",
   "source": "VCM AllHoldings JSON"
  },
  "history": {
@@ -1554,14 +1554,14 @@
    "history/004.json"
   ],
   "pageSize": 1000,
-  "totalRows": 3140,
-  "asOfDate": "2026-12-24",
+  "totalRows": 3143,
+  "asOfDate": "2026-12-30",
   "source": "Yahoo Finance daily adjusted market-price chart (explicit period1/period2, interval 1d) + VCM PremiumDiscount API (NAV is not provided in the Yahoo price series)"
  },
  "holdingsCount": 102,
- "historyCount": 3140,
+ "historyCount": 3143,
  "distributionCount": 143,
- "netAssets": 722496816.01,
+ "netAssets": 723389023.92,
  "dividendYield": 3.53,
  "secYield": 3.1
 }
