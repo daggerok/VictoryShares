@@ -52,8 +52,8 @@
   "source": "VCM ETF catalog / Overview JSON"
  },
  "yields": {
-  "dividendYield": 4.61,
-  "dividendYieldText": "4.61%",
+  "dividendYield": 4.62,
+  "dividendYieldText": "4.62%",
   "dividendYieldBasis": "indicated",
   "dividendYieldKind": "indicated yield computed by the updater: regular distributions of a year / last close (special and old distributions left out)",
   "distributionRate": null,
@@ -1225,6 +1225,6 @@
  "historyCount": 2306,
  "distributionCount": 109,
  "netAssets": 2624964288.22,
- "dividendYield": 4.61,
+ "dividendYield": 4.62,
  "secYield": 5.14
 }
