@@ -1,5 +1,5 @@
 {
- "generatedAt": "2026-12-30T23:41:58Z",
+ "generatedAt": "2026-12-31T00:33:01Z",
  "source": {
   "provider": "VictoryShares ETFs (Victory Capital Management)",
   "market": "us",
@@ -2037,7 +2037,7 @@
     "vsQqq10y": null,
     "beta1yQqq": 0.01,
     "corr1yQqq": 0.09,
-    "upCapture3yQqq": 9.92,
+    "upCapture3yQqq": 9.91,
     "downCapture3yQqq": -3.9,
     "relStrength3mQqq": 10.06,
     "stressReturnQqq": 2.25,
