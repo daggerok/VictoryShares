@@ -31,24 +31,24 @@
   "gross": 0.41
  },
  "nav": {
-  "display": "$59.89",
-  "value": 59.89,
-  "asOfDate": "Dec 24 2026",
-  "change": 0.48
+  "display": "$59.20",
+  "value": 59.2,
+  "asOfDate": "Dec 31 2026",
+  "change": -0.34
  },
  "marketPrice": {
-  "display": "$59.85",
-  "value": 59.8509,
-  "asOfDate": "Dec 24 2026"
+  "display": "$59.17",
+  "value": 59.1738,
+  "asOfDate": "Dec 31 2026"
  },
  "premiumDiscount": {
-  "display": "0.03%",
-  "value": 0.0302
+  "display": "-0.02%",
+  "value": -0.022
  },
  "aum": {
-  "display": "$167.68M",
-  "value": 167683182.16,
-  "asOfDate": "Dec 24 2026",
+  "display": "$165.77M",
+  "value": 165768488.72,
+  "asOfDate": "Dec 31 2026",
   "source": "VCM ETF catalog / Overview JSON"
  },
  "yields": {
@@ -91,7 +91,7 @@
  },
  "distributions": {
   "frequency": "Monthly",
-  "latestAmount": 0.205623,
+  "latestAmount": 0.022251,
   "asOfDate": "Jul 18 2017",
   "headers": [
    "Declared Date",
@@ -1213,6 +1213,16 @@
     "0.000000000000",
     "0.000000000000",
     "58.84"
+   ],
+   [
+    "12/30/2026",
+    "12/29/2026",
+    "12/31/2026",
+    "0.022251000000",
+    "0.000000000000",
+    "0.000000000000",
+    "0.000000000000",
+    "59.54"
    ]
   ],
   "source": "VCM Distributions API; API provides declared/record/payable dates, not an ex-date field"
@@ -1223,7 +1233,7 @@
   ],
   "pageSize": 250,
   "totalRows": 63,
-  "asOfDate": "2026-12-28",
+  "asOfDate": "2027-01-04",
   "source": "VCM AllHoldings JSON"
  },
  "history": {
@@ -1233,14 +1243,14 @@
    "history/003.json"
   ],
   "pageSize": 1000,
-  "totalRows": 2389,
-  "asOfDate": "2026-12-24",
+  "totalRows": 2393,
+  "asOfDate": "2026-12-31",
   "source": "Yahoo Finance daily adjusted market-price chart (explicit period1/period2, interval 1d) + VCM PremiumDiscount API (NAV is not provided in the Yahoo price series)"
  },
  "holdingsCount": 63,
- "historyCount": 2389,
- "distributionCount": 111,
- "netAssets": 167683182.16,
+ "historyCount": 2393,
+ "distributionCount": 112,
+ "netAssets": 165768488.72,
  "dividendYield": 1.72,
  "secYield": 1.36
 }
